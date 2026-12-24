@@ -154,7 +154,13 @@ const NPC_MENUS=require('../data/npc-menus.cjs').load();
 // and its own "Giao dịch" row go on the wire (the client opens the shop from any kind-1 row). An NPC whose
 // captured menu has no shop row is not a merchant. NPCs never captured fall back to the nickname table.
 // Shared with tasks.cjs, which builds the menu when the NPC also has quest rows and must keep the shop row.
+// LOCAL: NPCs that sell a few goods although their captured menu has no shop. Giả Ý Bính (Tiểu Nhị of the
+// Tương Dương inn) is where the "Mua Đùi Gà" quest text sends the player; the NPC, the item and its price are
+// captured, selling it at this NPC is a local rule (the original only sold it at Chủ Tiệm Tạp Hóa, 11 tiles away).
+const LOCAL_SELLERS=Object.freeze({1090:{kind:'Tạp Hóa',goods:[20005]}});
 function merchantInfo(n){
+  const local=n&&LOCAL_SELLERS[n.id];
+  if(local)return {kind:local.kind,localType:SHOP_TYPES[local.kind],shopType:SHOP_TYPES[local.kind],row:SHOP_ROW,only:local.goods};
   if(!n||n.type!==3)return null;
   const cap=NPC_MENUS.shop(n.id);
   if(!cap&&NPC_MENUS.captured(n.id))return null;
@@ -162,7 +168,7 @@ function merchantInfo(n){
   if(!kind)return null;
   return {kind,localType:SHOP_TYPES[kind],shopType:cap?cap.shopType:SHOP_TYPES[kind],row:cap?cap.row:SHOP_ROW};
 }
-module.exports = function inventory({ send, save, stats, mana, self, sheet, useBuff, useMount, useWeapon, transfer, resources, look, publisherShops, gainExp, info, learnSkill, guildGong }) {
+module.exports = function inventory({ send, save, stats, mana, self, sheet, useBuff, useMount, useWeapon, transfer, resources, look, publisherShops, gainExp, info, learnSkill, guildGong, needsItem=()=>false }) {
   const skillBooks = require('./skill-books.cjs'), itemUseHints = require('./item-use-hints.cjs');
   const valid = (r, slot) => Number.isInteger(slot) && slot >= 100 && slot < 100 + r.inventory.pages * 30;
   // Ids the local catalog once used and later had to give back to the originals. Each bump remaps
@@ -359,6 +365,36 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
   }
   const publisherScene=scene=>!!publisherShops?.has(scene);
   function publisherGoods(scene,nickname){ const set=publisherAssignment(scene).get(nickname); return set?[...set].map(id=>defById.get(id)).filter(Boolean):[]; }
+  // What a merchant NPC sells on a scene. npc.kind / npc.localType come from merchantInfo.
+  function merchantGoods(scene,npc){
+    if(npc.only) return npc.only.map(id=>defById.get(id)).filter(Boolean);
+    const type=npc.localType, kind=npc.kind;
+    const petIds=new Set([900020,900021,900022,900023,900024,1007,1008,1009,1011,1227,1230,1218,1224,9120]);
+    return publisherScene(scene)?publisherGoods(scene,kind)
+      :type===6?defs.filter(d=>petIds.has(d.id)).map(d=>({...d,buyPrice:d.id===900020?100:1000})):defs.filter(d=>!originalIds.has(d.id) && d.buyPrice && (d.shopType || 4)===(type===5?4:type) && (kind!=='Gấm Vóc'||d.position===3) && (kind!=='Trang Sức'||d.position===9));
+  }
+  // S320 shopNeed: the client shows its buy tip when this merchant sells something a quest still needs.
+  function shopNeed(r,npc){const info=merchantInfo(npc);return info&&merchantGoods(r.scene,info).some(d=>needsItem(r,d.id))?1:0;}
+  // A merchant anywhere on the scene that sells this item: { npc, def } or null.
+  function sceneSeller(scene,itemId){
+    let npcs; try { npcs=require('../../../resolved-data/scene/'+scene+'.json').npcs||[]; } catch { return null; }
+    for(const n of npcs){const info=merchantInfo(n);if(!info)continue;
+      const d=merchantGoods(scene,info).find(g=>g.id===itemId);if(d&&d.buyPrice)return {npc:n,def:d};}
+    return null;
+  }
+  // Buys count of itemId from a seller on the role's scene, as C 267 would, without the shop window.
+  // Returns { ok, cost, name, reason: 'seller' | 'copper' | 'bag' }.
+  function buyFromScene(ws,itemId,count){
+    const r=ws.role;init(r);
+    const s=sceneSeller(r.scene,itemId);
+    if(!s)return {ok:false,reason:'seller'};
+    const cost=s.def.buyPrice*count,name=s.def.name;
+    if(r.copper<cost)return {ok:false,reason:'copper',cost,name};
+    if(!add(r,s.def,count))return {ok:false,reason:'bag',cost,name};
+    r.copper-=cost;
+    save();held(ws,[s.def]);snapshot(ws);self(ws);sheet(ws);
+    return {ok:true,cost,name};
+  }
   function shop(ws,id,b) {
     const sizes={300:4,266:4,267:12,268:14};
     if(b.length!==sizes[id]) throw Error('shop packet length');
@@ -367,14 +403,12 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
     if(!npc) { notice('Hãy đến gần tiệm Thuốc hoặc Tạp Hóa để mua bán.'); return true; }
     // npc.kind / npc.localType: local merchant kind and shopType (goods rules); npc.shopType / npc.row: what
     // the client is told (the captured original when there is one).
-    const type=npc.localType, kind=npc.kind;
-    const petIds=new Set([900020,900021,900022,900023,900024,1007,1008,1009,1011,1227,1230,1218,1224,9120]);
+    const type=npc.localType;
     const pub=publisherScene(r.scene);
-    const goods=pub?publisherGoods(r.scene,kind)
-      :type===6?defs.filter(d=>petIds.has(d.id)).map(d=>({...d,buyPrice:d.id===900020?100:1000})):defs.filter(d=>!originalIds.has(d.id) && d.buyPrice && (d.shopType || 4)===(type===5?4:type) && (kind!=='Gấm Vóc'||d.position===3) && (kind!=='Trang Sức'||d.position===9));
+    const goods=merchantGoods(r.scene,npc);
     if(id===300) {
       send(ws,320,w=>w.i32(npc.id).i32(npc.icon).i32(npc.shopType)
-        .u8(1).i32(npc.row.id).str(npc.row.name).u8(npc.row.kind).u8(0).u8(0).u8(1).u8(0));
+        .u8(1).i32(npc.row.id).str(npc.row.name).u8(npc.row.kind).u8(0).u8(0).u8(1).u8(shopNeed(r,npc)));
       return true;
     }
     if(id===266) {
@@ -592,7 +626,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
       else if(ok)ok=add(r,d,it.count);
       if(!ok){inv.slots=before;return false;}}
     return true;}
-  return {init,login,qualities,held,handle,snapshot,body,wallet,bonuses,writeItem,mountGear,mountBonuses,take,receive,grant(r,id,count){init(r);const d=defById.get(id);return !!d&&Number.isSafeInteger(count)&&count>0&&add(r,d,count);}};
+  return {init,login,qualities,held,shopNeed,sceneSeller,buyFromScene,handle,snapshot,body,wallet,bonuses,writeItem,mountGear,mountBonuses,take,receive,grant(r,id,count){init(r);const d=defById.get(id);return !!d&&Number.isSafeInteger(count)&&count>0&&add(r,d,count);}};
 };
 
 module.exports.itemDefinitions=defs;

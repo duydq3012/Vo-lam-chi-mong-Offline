@@ -114,6 +114,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
       world.add(d.entity);
     },5000);timer.unref();
   }
+  const autoSpot = require("./auto-spot.cjs")({ collision, isBoss: d => drops.isBoss(d) });
   const auto = require("./auto.cjs").createAuto({
     send,
     save,
@@ -127,7 +128,20 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     needsHealing: (ws) => currentHp(ws.role) < stats(ws.role).hp,
     supply,
     loot: (ws, c, a, t) => drops.autoPick(ws, c, a, t),
+    // Private dungeon copies are left alone: there the client is told to fight where it stands.
+    spot: ws => where(ws) === ws.role.scene ? autoSpot(ws.role) : null,
+    questTargets: ws => tasks.targets(ws.role),
+    finished: ws => comeBack(ws),
   });
+  // "Đóng tự đánh, về thành ngồi" (isAfkOverComeback): back to town, then sit once the scene is up.
+  // LOCAL: the town is Tương Dương, or the starter map below Tương Dương's level limit.
+  function comeBack(ws) {
+    const r = ws.role;
+    if (currentHp(r) <= 0 || where(ws) !== r.scene || arena.inArena(ws) || duel.inDuel(ws) || (r.combat.pvpUntil || 0) > Date.now()) return;
+    const town = autoSpot.open(death.TOWN, r.level) ? death.TOWN : 20001;
+    if (r.scene !== town && !transfer?.(ws, town)) { notice(ws, "Chưa thể về thành lúc này."); return; }
+    ws.sitIn = town;
+  }
   const death = require("./death.cjs")({send,world,stats,save,landing,notice,
     transfer:(ws,scene)=>transfer?.(ws,scene),stay:ws=>arena.inArena(ws)||duel.inDuel(ws),
     refresh:(ws,bag)=>{self(ws);sheet(ws);resources(ws);if(bag)inventory.snapshot(ws);}});
@@ -169,6 +183,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     // Skill books (kind 5): grant the skill at level 1 and refresh the skill panel.
     learnSkill: (ws, id) => { ws.role.known[id] ||= { level: 1, slot: 0 }; state(ws); },
     guildGong: r => guild.gong(r),
+    needsItem: (r, id) => tasks.needsItem(r, id),
     // Tu Đơn (drugType 12) from the bag: same level-up handling as a kill's EXP.
     gainExp: (ws, exp) => {
       const levels = reward(ws.role, exp, 0);
@@ -206,8 +221,10 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     onChange:ws=>{sheet(ws);self(ws);resources(ws);jump.state(ws);send(ws,614,w=>w.u16(movementSpeed(ws)));if(ws.entity)for(const peer of world.observers(ws.entity)){send(peer,116,w=>{w.u32(ws.role.id);require("./appearance.cjs").write(w,ws.role)});}}
   });
   // Side quests whose reward is a system: 508 Ám khí, 509 Cung (weapon.cjs), 510 Đan điền (dantian.cjs).
-  const tasks = require("./tasks.cjs")({send,save,scenes,reward,inventory,onChange:ws=>{sheet(ws);self(ws);},
+  const tasks = require("./tasks.cjs")({send,save,scenes,reward,inventory,onChange:ws=>{sheet(ws);self(ws);},questDrops:require("../data/publisher.cjs").questDrops,
     onComplete:(ws,d)=>{weapon.questDone(ws,d.id);dantian.questDone(ws,d.id);}});
+  // Self-play buys the item of a buy-at-shop quest instead of grinding for it (quest-buy.cjs).
+  const questBuy = require("./quest-buy.cjs")({send,tasks,inventory,stopAuto:ws=>auto.stop(ws)});
   const drops = require("./drops.cjs")({send,world,save,collision,notice,members:ws=>social.members(ws),grant:(r,id,n)=>inventory.grant(r,id,n),changed:ws=>{self(ws);inventory.snapshot(ws);},questDrops:require("../data/publisher.cjs").questDrops});
   // Systems read out of the original client; each one's protocol and provenance is in docs/PROTOCOL-*.md.
   const refreshAll = ws => { sheet(ws); self(ws); inventory.snapshot(ws); };
@@ -415,6 +432,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
   function supply(ws,c) {
     const r=ws.role,max=stats(r);
     if(currentHp(r)<=0 || effects.blocked(ws.entity))return;
+    for(const item of itemBuffRules.autoPills(r,c))useFromBag(ws,item);
     const plans=[['hp','isSupplyHP','hpCount','hpType',[[900001,300],[2014,30000],...CATALOG_DRUGS[16]]],
       ['mp','isSupplyMP','mpCount','mpType',[[900002,150],[2015,30000],...CATALOG_DRUGS[17]]],
       ['pp','isSupplySP','spCount','spType',[[2016,1000],...CATALOG_DRUGS[18]]]];
@@ -425,9 +443,13 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
       const ordered=[...choices].sort((a,b)=>c[order]===1?a[1]-b[1]:b[1]-a[1]);
       const item=ordered.map(([id])=>r.inventory.slots.find(it=>it.id===id&&it.slot>=100&&it.count>0)).find(Boolean);
       if(!item)continue;
-      const b=Buffer.alloc(10);b.writeInt32BE(item.id);b.writeInt16BE(item.slot,4);b.writeInt32BE(1,6);
-      inventory.handle(ws,260,b);
+      useFromBag(ws,item);
     }
+  }
+  // One item from the bag, exactly as the client's own C260 use.
+  function useFromBag(ws,item){
+    const b=Buffer.alloc(10);b.writeInt32BE(item.id);b.writeInt16BE(item.slot,4);b.writeInt32BE(1,6);
+    inventory.handle(ws,260,b);
   }
   function currentHp(r) {
     return Math.min(stats(r).hp, r.combat.hp ?? stats(r).hp);
@@ -696,6 +718,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     if (welfare.handle(ws, id, b)) return true;
     if (achievements.handle(ws, id, b)) return true;
     if (inventory.handle(ws, id, b)) return true;
+    if (id === 1121 && b.length === 1 && b[0] === 1 && questBuy.onAutoStart(ws)) return true;
     if (auto.handle(ws, id, b)) return true;
     if (id === 370) {
       sheet(ws);
@@ -876,8 +899,9 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
   const unlocks = require("./unlocks.cjs")({send});
   function tick(ws) {
     economy.tick(ws);
-    if(ws.ready&&ws.role){jump.regen(ws);tasks.refresh(ws);mounts.tick(ws);mentor.tick(ws);wedding.tick(ws);arena.tick(ws);huashan.tick(ws);pvp.tick(ws);duel.tick();}
+    if(ws.ready&&ws.role){jump.regen(ws);tasks.refresh(ws);questBuy.retry(ws);mounts.tick(ws);mentor.tick(ws);wedding.tick(ws);arena.tick(ws);huashan.tick(ws);pvp.tick(ws);duel.tick();}
     instances.tick(ws);
+    if (ws.sitIn && ws.ready) { if (ws.sitIn === ws.role.scene) meditation.sit(ws); ws.sitIn = 0; }
     vanBao.tick(ws);                              // Vạn Bảo Các giám-bảo round reveal (newer build)
     if (!ws.role || !ws.ready) return;
     drops.tick();
