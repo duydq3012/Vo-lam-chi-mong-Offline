@@ -79,7 +79,30 @@ level copy (`anqi-tip`, `bow-tip`, `anqi-view-none`, `dantian-tip`, `dantian-gui
 together with the level grants, so the client shows its original quest text again
 (`tests/feature-unlocks.test.cjs` checks the call sites are served untouched).
 
-The only patches are the **full kungfu names** (user decision): the client abbreviates them as
+**Self-play panel rows** (`selfplay-row-revive`, `main.js`): the bàn đa tab closes "Nhiệm vụ chính" /
+"Nhiệm vụ ngày" for good after 6 s with nothing to do, for example while a finished quest is still below
+its `endLevel`. The patch re-queues the row when work appears again (level reached, a quest skip expired),
+only while the panel's own self-play is still running (`tests/selfplay-row-revive.test.cjs`).
+
+**Self-play "go there" steps** (`selfplay-reach-step`, `main.js`): the step picker `H_` only walks to
+talk, kill and collect objectives and stops at anything else. Objectives 52/53 that the server completes
+by standing at a point (`reach` in `tasks.json`, the local quests 5011, 5018 and 5025) are now walked to,
+so self-play no longer stalls the main chain there (`tests/selfplay-reach-step.test.cjs`, which also
+checks every such point is a walkable tile).
+
+**Self-play catches mounts** (`selfplay-catch-step` + `selfplay-catch-act`, `main.js`): catch-a-mount
+objectives (kind 8, e.g. 4172 Bắt Thú Cưỡi) were skipped by `H_`. They now become a walk to the objective
+point; there self-play clicks the nearest wild horse of that name through `game.interact`, the same call the
+client's own quest runner uses, and never starts combat. A full stable sets the quest aside for 5 minutes
+with a notice (`tests/selfplay-catch-step.test.cjs`).
+
+**Trợ Chiến train fallback** (`trochien-train-fallback` + `trochien-train-giveup`, `main.js`): the Trợ Chiến
+option "Xong việc tự làm thì Train quái Trợ Chiến" pauses the self-play panel and sends C 50617 TrainOpen in
+place of the last treo máy row. This server implements no Trợ Chiến, so the character stood still. After 3
+unanswered TrainOpen requests the controller drops train for the session and treo máy runs
+(`tests/trochien-train-fallback.test.cjs`).
+
+The other patches are the **full kungfu names** (user decision): the client abbreviates them as
 "Độc Cô 9 Kiếm" / "GL 18 Chưởng" on the Công pháp tab buttons (`main.js` `Bi[]`), the GL18 panel
 title (chunk-TT4VHDC7) and the two lực chiến lines (chunk-E7IVD3HZ); they are served as
 "Độc Cô Cửu Kiếm" / "Giáng Long Thập Bát Chưởng", the names the client's own tips use. These JS

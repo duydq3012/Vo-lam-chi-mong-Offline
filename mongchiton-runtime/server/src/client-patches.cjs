@@ -22,6 +22,14 @@
 // buttons are 80 px wide with nowrap, which is why the client shortened them, so kungfu.css lets a
 // button wrap to two lines (one-line buttons keep their 20 px height). Readable form only for the JS:
 // with CLIENT_READABLE=0 the encoded strings are left as they are.
+//
+// Self-play panel rows (bàn đa tab, "Việc tự làm"): the client marks "Nhiệm vụ chính" / "Nhiệm vụ ngày"
+// done once H_ finds nothing to do for 6 s, and never looks at them again. A finished quest below its
+// endLevel does exactly that, so the character kept grinding past the level and never handed it in. The
+// patch puts such a row back in the queue as soon as H_ finds work again (level reached, or a skipped
+// quest's 5 minutes are over), only while the panel's own self-play is still running.
+//
+// Self-play also walks to a quest's "go to this point" step (objective kinds 52/53 with a point).
 const crypto = require('crypto');
 
 const BUILD = 'v/7c1bebf98598/src/';
@@ -38,6 +46,115 @@ const PATCHES = Object.freeze([
     find: '"GL 18 Chưởng cộng:  "', replace: `"${GL18} cộng: "` },
   { id: 'power-dugu', file: BUILD + 'chunk-E7IVD3HZ.js', variant: 'readable',
     find: '"Độc Cô 9 Kiếm cộng: "', replace: `"${DUGU} cộng: "` },
+  { id: 'selfplay-row-revive', file: BUILD + 'main.js', variant: 'readable',
+    find: '      let al3 = !1,\n        al4 = this.nghi\n',
+    replace: [
+      '      if (!this.nghi && this.tuChoi && al2 && al2.state.on)',
+      '        for (let row of this.viec.values()) {',
+      '          if (row.tt !== "xong" || (row.ma !== "nv-chinh" && row.ma !== "nv-ngay")) continue;',
+      '          let list = this.env.tasks(),',
+      '            kinds = row.ma === "nv-chinh" ? hp : sK;',
+      '          list && H_(list, this.env.level(), (id) => al2.state.skip.has(id), kinds).kind !== "grind" &&',
+      '            ((row.tt = "cho"), (row.ranhTu = 0));',
+      '        }',
+      '      let al3 = !1,',
+      '        al4 = this.nghi',
+      '',
+    ].join('\n') },
+  // Condition objectives (52/53) the server completes when the player stands at the objective point
+  // ("reach", tasks.cjs). H_ only walks to talk/kill/collect steps and stops at anything else, so
+  // self-play gave up on the quest there. Treat such a step as walking to that point.
+  { id: 'selfplay-reach-step', file: BUILD + 'main.js', variant: 'readable',
+    find: '          if (ala.kind === a4b || ala.kind === a4d)\n',
+    replace: [
+      '          if ((ala.kind === 52 || ala.kind === 53) && ala.x > 0 && ala.y > 0)',
+      '            return al8({ id: 0, sceneId: ala.sceneId, x: ala.x, y: ala.y }, "talk");',
+      '          if (ala.kind === a4b || ala.kind === a4d)',
+      '',
+    ].join('\n') },
+  // Catch-a-mount objectives (kind 8, e.g. Bắt Thú Cưỡi): H_ stopped at them, so self-play never did
+  // the quest. The step becomes a walk to the objective point; once there, self-play clicks the nearest
+  // wild horse of that name the way a player does (game.interact, the same call the quest runner cK
+  // makes), and sets the quest aside for 5 minutes with a notice when the stable is full.
+  { id: 'selfplay-catch-step', file: BUILD + 'main.js', variant: 'readable',
+    find: [
+      '              name: al5.name,',
+      '            };',
+      '          break;',
+      '        }',
+      '      }',
+      '  }',
+      '  return { kind: "grind" };',
+    ].join('\n'),
+    replace: [
+      '              name: al5.name,',
+      '            };',
+      '          if (ala.kind === a4e)',
+      '            return {',
+      '              kind: "kill",',
+      '              taskId: al5.id,',
+      '              sceneId: ala.sceneId,',
+      '              x: ala.x,',
+      '              y: ala.y,',
+      '              name: al5.name,',
+      '              catchName: ala.name,',
+      '            };',
+      '          break;',
+      '        }',
+      '      }',
+      '  }',
+      '  return { kind: "grind" };',
+    ].join('\n') },
+  { id: 'selfplay-catch-act', file: BUILD + 'main.js', variant: 'readable',
+    find: '    if (al2.state.isStart) {\n      alu > Tat ? al2.stop() : al8(alq);\n      return;\n    }\n',
+    replace: [
+      '    if (alp.catchName) {',
+      '      if (al2.state.isStart) {',
+      '        al2.stop();',
+      '        return;',
+      '      }',
+      '      if (alu <= vat) {',
+      '        if (alr < al6.waitUntil) return;',
+      '        al6.waitUntil = alr + 8000;',
+      '        let ma = al3.mounts;',
+      '        if (ma && ma.maxSlot() > 0 && ma.list().length >= ma.maxSlot()) {',
+      '          al6.skip.set(alp.taskId, alr + Eat);',
+      '          al9("Tự chơi: chuồng thú cưỡi đã đầy, hãy thả bớt để bắt " + alp.catchName + ".");',
+      '          return;',
+      '        }',
+      '        let ngua = ma && !al4.main.moving ? Vat(al4.chars.values(), ma.wild, alp.catchName, al4.main) : null;',
+      '        ngua',
+      '          ? (akC.emit("travel:cancel"), al3.interact(ngua), al8("bắt " + ngua.name + \' cho nhiệm vụ "\' + alp.name + \'"\'))',
+      '          : al8("chờ " + alp.catchName + " xuất hiện");',
+      '        return;',
+      '      }',
+      '    }',
+      '    if (al2.state.isStart) {',
+      '      alu > Tat ? al2.stop() : al8(alq);',
+      '      return;',
+      '    }',
+      '',
+    ].join('\n') },
+  // "Xong việc tự làm thì Train quái Trợ Chiến" hands the last step (treo máy) to the Trợ Chiến train mode:
+  // the panel pauses, self-play is switched off and C 50617 TrainOpen is sent. This server has no Trợ Chiến
+  // (nothing answers 50617/50619), so the character stood still for good. After 3 unanswered
+  // TrainOpen requests (15 s apart), train is dropped for the session and the panel's treo máy row runs.
+  { id: 'trochien-train-fallback', file: BUILD + 'main.js', variant: 'readable',
+    find: 'this.tc.v.train && this.env.bo.chiConTreo() ? "train" : ""',
+    replace: 'this.tc.v.train && !this.khongTrain && this.env.bo.chiConTreo() ? "train" : ""' },
+  { id: 'trochien-train-giveup', file: BUILD + 'main.js', variant: 'readable',
+    find: [
+      '          if (!this.bai || (this.bai.xin && al2 >= this.bai.han))',
+      '            return (',
+      '',
+    ].join('\n'),
+    replace: [
+      '          if ((!this.bai || (this.bai.xin && al2 >= this.bai.han)) && (this.hoiTrain = (this.hoiTrain | 0) + 1) > Rdt)',
+      '            return ((this.khongTrain = !0), (this.bai = null), (this.chu = "Train quái Trợ Chiến chưa dùng được, chuyển sang treo máy"), !1);',
+      '          if (!this.bai || (this.bai.xin && al2 >= this.bai.han))',
+      '            return (',
+      '',
+    ].join('\n') },
   { id: 'kf-tab-wrap', file: 'v/7c1bebf98598/css/kungfu.css',
     find: '.kf-menu-btn{position:relative;isolation:isolate;width:80px;height:20px;padding:0;border:0;background:none;color:var(--c-blue50);text-align:center;line-height:19px;white-space:nowrap;cursor:pointer}',
     replace: '.kf-menu-btn{position:relative;isolation:isolate;width:80px;min-height:20px;height:auto;padding:3px 2px;border:0;background:none;color:var(--c-blue50);text-align:center;line-height:14px;white-space:normal;cursor:pointer}' },

@@ -82,7 +82,7 @@ const READABLE_SITES = [
 const readable = (file) => fsSync.readFileSync(path.join(__dirname, '../../client-readable', file), 'utf8');
 
 test('the quest-gate sites are served as mirrored; only the full kungfu names are patched', () => {
-  assert.deepEqual(PATCHES.map(p => p.id), ['kf-tab-dugu', 'kf-tab-gl18', 'gl18-title', 'power-gl18', 'power-dugu', 'kf-tab-wrap']);
+  assert.deepEqual(PATCHES.map(p => p.id), ['kf-tab-dugu', 'kf-tab-gl18', 'gl18-title', 'power-gl18', 'power-dugu', 'selfplay-row-revive', 'selfplay-reach-step', 'selfplay-catch-step', 'selfplay-catch-act', 'trochien-train-fallback', 'trochien-train-giveup', 'kf-tab-wrap']);
   const patcher = createPatcher({ enabled: true, warn: (m) => assert.fail('no warning expected: ' + m) });
   // The quest-gate call sites survive the patching untouched.
   for (const [file, site] of READABLE_SITES) assert.equal(count(patcher.apply(file, readable(file), 'readable').text, site), 1, site);
