@@ -1,6 +1,7 @@
 // Quái theo nhiệm vụ (quest spawns). When a player holds a kill (kind 1) or collect (kind 3, with a
 // `drop.monsters` source) objective whose target monster is NOT already live on the current scene,
-// spawn that monster next to the player on a walkable tile, visible to that player only, and clean it
+// spawn that monster at the objective's point (next to the player when it has none) on a walkable
+// tile, visible to that player only, and clean it
 // up when the quest ends, is handed in, the player leaves the scene, or logs out.
 //
 // This is NOT a wire feature — the client has no quest-spawn packet. It reuses the ordinary monster
@@ -58,8 +59,10 @@ module.exports = function questSpawns({ send, world, collision, save = () => {},
       const d = byId.get(Number(tid)); if (!d) continue;
       d.objectives.forEach((o, i) => {
         if (o.sceneId && o.sceneId !== r.scene) return;
-        if (o.kind === 1) { if ((t.counts?.[i] || 0) < o.need) out.set(o.id, o); }
-        else if (o.kind === 3 && o.drop?.monsters?.length) { if (held(r, o.id) < o.need) for (const c of o.drop.monsters) out.set(c, o); }
+        // Two quests may want one monster; the objective that names a point decides where it stands.
+        const want = c => { if (!point(out.get(c), r.scene)) out.set(c, o); };
+        if (o.kind === 1) { if ((t.counts?.[i] || 0) < o.need) want(o.id); }
+        else if (o.kind === 3 && o.drop?.monsters?.length) { if (held(r, o.id) < o.need) o.drop.monsters.forEach(want); }
       });
     }
     return out;
@@ -69,10 +72,13 @@ module.exports = function questSpawns({ send, world, collision, save = () => {},
     for (const a of actors(key)?.values() || []) if (a.cfgId === cfgId && !a.questOwner) return true;
     return false;
   }
-  function freeTile(scene, x, y) {
+  // The objective's own point on this scene, where the client's self-play walks to and fights.
+  const point = (o, scene) => o && o.sceneId === scene && (o.x > 0 || o.y > 0) ? { x: o.x, y: o.y } : null;
+  // Nearest walkable, unoccupied tile from `first` to `last` tiles away from (x, y).
+  function freeTile(key, scene, x, y, first, last) {
     const grid = collision?.maps?.get(scene); if (!grid) return null;
-    const taken = new Set([...(actors(scene)?.values() || [])].map(a => a.x + ':' + a.y));
-    for (let radius = 1; radius <= 7; radius++)
+    const taken = new Set([...(actors(key)?.values() || [])].map(a => a.x + ':' + a.y));
+    for (let radius = first; radius <= last; radius++)
       for (let dy = -radius; dy <= radius; dy++)
         for (let dx = -radius; dx <= radius; dx++) {
           if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
@@ -90,12 +96,16 @@ module.exports = function questSpawns({ send, world, collision, save = () => {},
     }
     return nextId++;
   }
-  function spawnOne(ws, cfgId) {
+  function spawnOne(ws, cfgId, objective) {
     const key = placeKey(ws), r = ws.role, template = verify(cfgId);
     if (!template) return null;                                   // no verified data → skip (reported)
     const map = actors(key); if (!map) return null;
-    const spot = freeTile(r.scene, r.x, r.y); if (!spot) return null;
+    // At the objective point when there is one; beside the player otherwise.
+    const at = point(objective, r.scene);
+    const spot = (at && freeTile(key, r.scene, at.x, at.y, 0, 12)) || freeTile(key, r.scene, r.x, r.y, 1, 7);
+    if (!spot) return null;
     const d = rewards({ ...template, x: spot.x, y: spot.y, placement: 'quest-spawn' });
+    d.anchor = at ? at.x + ':' + at.y : '';
     d.id = allocId(key); d.spawnX = spot.x; d.spawnY = spot.y; d.hp = d.maxHp; d.questOwner = ws;
     d.entity = { id: d.id, actor: d, scene: r.scene, place: key, x: spot.x, y: spot.y, private: ws.entity,
       write: w => w.u32(d.id).u8(3).str(d.name).i32(d.cfgId || 0).i32(d.model || 143).u8(0).u16(d.level ?? 1)
@@ -117,12 +127,13 @@ module.exports = function questSpawns({ send, world, collision, save = () => {},
     const key = placeKey(ws), mobs = (ws.questMobs ||= new Map()), need = wanted(ws);
     // Drop spawns that are no longer wanted, in a different place, or whose owner entity changed.
     for (const [cfgId, m] of [...mobs]) {
-      if (!need.has(cfgId) || m.entity.place !== key || normallyPresent(key, cfgId)) { despawn(m); mobs.delete(cfgId); }
+      const at = point(need.get(cfgId), ws.role.scene);
+      if (!need.has(cfgId) || m.entity.place !== key || normallyPresent(key, cfgId) || m.anchor !== (at ? at.x + ':' + at.y : '')) { despawn(m); mobs.delete(cfgId); }
       else m.entity.private = ws.entity;        // keep bound to the current player entity
     }
-    for (const cfgId of need.keys()) {
+    for (const [cfgId, objective] of need) {
       if (mobs.has(cfgId) || normallyPresent(key, cfgId)) continue;
-      const m = spawnOne(ws, cfgId); if (m) mobs.set(cfgId, m);
+      const m = spawnOne(ws, cfgId, objective); if (m) mobs.set(cfgId, m);
     }
   }
   function clear(ws) {

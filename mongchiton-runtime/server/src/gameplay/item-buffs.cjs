@@ -31,6 +31,15 @@ function expMultiplier(role,now=Date.now()) {return strongest(role,'expMult',now
 // Chân khí factor from Chân Khí x2. Applied to Bế Quan claims (biguan.cjs), the server's only
 // meditation-style chân khí source; pills, feast and arena chân khí are not affected.
 function zhenqiMultiplier(role,now=Date.now()) {return strongest(role,'zhenqiMult',now);}
+// Auto-fight checkboxes "Tự dùng [Kinh Nghiệm Đơn] x2" / "[Chân Khí Đơn] x2": use the x2 pill again
+// once its effect has run out. Any active pill of the same kind (x2 or stronger) counts as running,
+// and the x5/x10 pills are never spent automatically.
+const AUTO_PILLS = [['isAutoUseCharExp', 1101, 'expMult'], ['isAutoUseCharZhenqi', 1102, 'zhenqiMult']];
+function autoPills(role, config, now = Date.now()) {
+  return AUTO_PILLS.filter(([flag, , key]) => config[flag] && strongest(role, key, now) <= 1)
+    .map(([, id]) => role.inventory?.slots.find((it) => it.id === id && it.slot >= 100 && it.count > 0))
+    .filter(Boolean);
+}
 function create({effects,stats,mana,save,now=Date.now}) {
   function use(ws,item,def,desc,count,notice) {
     const rule=rules[item.id];if(!rule)return false;
@@ -65,4 +74,4 @@ function recover(ws,e,elapsed,{stats,mana,now=Date.now}) {
   const current=key==='mp'?mana(ws):Math.min(max[key],r.combat[key]??max[key]);
   r.combat[key]=Math.min(max[key],current+n);return true;
 }
-module.exports={rules,active,modify,expMultiplier,zhenqiMultiplier,create,recover};
+module.exports={rules,autoPills,active,modify,expMultiplier,zhenqiMultiplier,create,recover};

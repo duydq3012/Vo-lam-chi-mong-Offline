@@ -97,6 +97,9 @@ function createAuto({
   needsHealing = () => false,
   supply = () => {},
   loot = () => false,
+  spot = () => null,
+  questTargets = () => new Set(),
+  finished = () => {},
 }) {
   const byId = new Map(definitions.map((d) => [d.id, d]));
   function config(ws) {
@@ -137,6 +140,16 @@ function createAuto({
       send(ws, 1132, (w) => w.u8(1));
       return true;
     }
+    // C1140 (empty): self-play asks where to grind; the answer is S1141
+    // { i32 sceneId, i16 x, i16 y, i32 monsterId, u16 level, str name }. sceneId 0 = fight in place.
+    if (id === 1140) {
+      if (b.length) throw Error("auto spot length");
+      const s = spot(ws) || { sceneId: 0, x: 0, y: 0, monsterId: 0, level: 0, name: "" };
+      send(ws, 1141, (w) =>
+        w.i32(s.sceneId).i16(s.x).i16(s.y).i32(s.monsterId).u16(s.level).str(s.name),
+      );
+      return true;
+    }
     if (id !== 1121) return false;
     if (b.length !== 1 || b[0] > 2) throw Error("auto start");
     if (!ws.ready) {
@@ -148,13 +161,18 @@ function createAuto({
       return true;
     }
     if (b[0] === 2) {
-      if (ws.auto) ws.auto.paused = true;
+      if (ws.auto && !ws.auto.paused) {
+        ws.auto.paused = true;
+        ws.auto.pausedAt = now();
+      }
       return true;
     }
     let t = now(),
       r = ws.role,
       c = config(ws);
     if (ws.auto && ws.auto.scene === r.scene) {
+      // Paused time does not use up afkTime.
+      if (ws.auto.paused) ws.auto.deadline += t - ws.auto.pausedAt;
       ws.auto.paused = false;
       ws.auto.moveUntil = 0;
       ws.auto.next = 0;
@@ -185,13 +203,14 @@ function createAuto({
     if (!a) return;
     let t = now(),
       r = ws.role;
-    if (
-      !ws.ready ||
-      ws.readyState !== 1 ||
-      r.scene !== a.scene ||
-      t >= a.deadline
-    ) {
+    if (!ws.ready || ws.readyState !== 1 || r.scene !== a.scene) {
       stop(ws);
+      return;
+    }
+    if (!a.paused && t >= a.deadline) {
+      stop(ws);
+      // Only a session that ran out of time "ends"; a manual stop leaves the player where they are.
+      if (config(ws).isAfkOverComeback) finished(ws);
       return;
     }
     if (a.paused || t < a.next) return;
@@ -224,12 +243,17 @@ function createAuto({
       a.next = t + timing.actionDelay(r);
       return;
     }
+    // Monsters that advance an active quest come first, then whatever is nearest.
+    const wanted = questTargets(ws),
+      rank = (d) => (wanted.has(d.cfgId) ? 0 : 1);
     let list = targets(ws)
       .filter(
         (d) => d.hp > 0 && distance(a.x, a.y, d.x, d.y) <= c.afkRangeCount,
       )
       .sort(
-        (d, e) => distance(r.x, r.y, d.x, d.y) - distance(r.x, r.y, e.x, e.y),
+        (d, e) =>
+          rank(d) - rank(e) ||
+          distance(r.x, r.y, d.x, d.y) - distance(r.x, r.y, e.x, e.y),
       );
     let target = list.find((d) => d.id === a.target) || list[0];
     if (!target) {
@@ -241,8 +265,16 @@ function createAuto({
       a.target = target.id;
       send(ws, 1134, (w) => w.u32(target.id));
     }
+    // A stored skill the role can no longer use falls back to the basic attack instead of idling.
+    const usable = !c.charSkill || eligible(ws, c.charSkill);
+    if (!usable && !a.warned) {
+      a.warned = true;
+      send(ws, 112, (w) =>
+        w.u8(1).str("Chiêu tự đánh đã chọn chưa dùng được, chuyển sang đánh thường."),
+      );
+    }
     let skills = c.charSkill
-      ? [c.charSkill]
+      ? [usable ? c.charSkill : 50000]
       : Object.keys(r.known || {})
           .map(Number)
           .filter(

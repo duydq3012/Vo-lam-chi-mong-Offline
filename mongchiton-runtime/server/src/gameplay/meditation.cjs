@@ -20,10 +20,15 @@ module.exports = function ({ send, world, auto, allowed, notice }) {
     if (!ws.ready || !ws.entity) return true;
     if (ws.role.meditating) { stop(ws); return true; }
     if (!allowed(ws)) { notice(ws, 'Không thể ngồi thiền lúc này.'); return true; }
+    sit(ws);
+    return true;
+  }
+  function sit(ws) {
+    if (ws.role.meditating || !ws.ready || !ws.entity || !allowed(ws)) return false;
     auto.stop(ws);
     ws.role.meditating = true;
     sync(ws);
     return true;
   }
-  return { handle, stop };
+  return { handle, stop, sit };
 };
