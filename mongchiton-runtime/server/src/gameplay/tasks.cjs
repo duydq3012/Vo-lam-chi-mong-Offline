@@ -53,6 +53,9 @@
 //   2  Tìm       talk to NPC `id` (C 303). `need` is 1.
 //   3  Thu thập  hold `need` of item `id` in the bag; they are taken at hand-in. Optional [server]
 //                "drop": {"monsters": [cfgId...], "chance": 0..1} makes those kills drop the item.
+//                A drop marked "source":"local" is an invented rule on a captured quest: the item,
+//                the monster and the objective point are captured data; which monster drops it and
+//                how often are not (16227 and 17843 have no captured drop or seller).
 //   8  Bắt       own `need` mounts with horseId `id`.
 //   9  Mua       hold `need` of item `id` (name is "a#b#display name"); not taken at hand-in.
 //   51 Tích lũy nạp thẻ (recharge). There is no recharge system, so this only moves through event().
@@ -107,7 +110,7 @@ function loadCatalog(layer=require('./volamcm-layer.cjs').read('tasks.json')){
 function midnight(t){const d=new Date(t);d.setHours(0,0,0,0);return d.getTime();}
 // onComplete(ws, definition) runs after a hand-in is recorded: the side quests whose reward is a
 // system rather than an item (508 Ám khí, 509 Cung, 510 Đan điền, all rewards:[]) are paid there.
-module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inventory,definitions,now=Date.now,random=Math.random}){
+module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inventory,definitions,questDrops=[],now=Date.now,random=Math.random}){
  const defs=validate(definitions||loadCatalog());
  const byId=new Map(defs.map(d=>[d.id,d]));
  const notice=(ws,text)=>send(ws,112,w=>w.u8(1).str(text));
@@ -122,9 +125,23 @@ module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inve
   if(v.reach&&at(r,v.reach)&&s)s.counts[i]=v.need;
   return Math.min(v.need,s?.counts?.[i]||0);
  });}
- function ready(r,d){return r.level>=(d.endLevel||0)&&counts(r,d).every((n,i)=>n>=d.objectives[i].need);}
+ const met=(r,d)=>counts(r,d).every((n,i)=>n>=d.objectives[i].need);
+ // May be handed in right now (menu row, head mark). The S 322 state does not depend on endLevel:
+ // the client shows the "Cấp hoàn thành" line and holds the hand-in back itself.
+ function ready(r,d){return r.level>=(d.endLevel||0)&&met(r,d);}
  const talkPending=(r,d,npc)=>{const c=counts(r,d);return d.objectives.some((v,i)=>v.kind===2&&v.id===npc&&c[i]<v.need);};
- function stateOf(r,d){return init(r).active[d.id]?(ready(r,d)?2:1):0;}
+ function stateOf(r,d){return init(r).active[d.id]?(met(r,d)?2:1):0;}
+ function* unmet(r){for(const id of Object.keys(init(r).active)){const d=byId.get(Number(id));if(!d)continue;const c=counts(r,d);for(const [i,v]of d.objectives.entries())if(c[i]<v.need)yield v;}}
+ // Does an active, unfinished objective ask the player to hold this item?
+ // Unfinished objectives of active quests, with how much is done: [{ task, objective, have }].
+ function openObjectives(r){const out=[];for(const id of Object.keys(init(r).active)){const d=byId.get(Number(id));if(!d)continue;const c=counts(r,d);for(const [i,v]of d.objectives.entries())if(c[i]<v.need)out.push({task:d,objective:v,have:c[i]});}return out;}
+ function needsItem(r,itemId){for(const v of unmet(r))if((v.kind===3||v.kind===9)&&v.id===itemId)return true;return false;}
+ // Monster cfgIds whose kills advance an unfinished objective on the role's current scene.
+ function targets(r){const out=new Set();for(const v of unmet(r)){
+  if(v.sceneId&&v.sceneId!==r.scene)continue;
+  if(v.kind===1)out.add(v.id);
+  if(v.kind===3){for(const c of v.drop?.monsters||[])out.add(c);for(const q of questDrops)if(q.item===v.id&&q.sceneId===r.scene)out.add(q.cfgId);}
+ }return out;}
  function update(ws,d,state){const c=state===0||state>2?d.objectives.map(()=>0):counts(ws.role,d);send(ws,322,w=>{w.i32(d.id).u8(state).u8(c.length);for(const n of c)w.i32(n);});}
  function info(ws,d){send(ws,321,w=>writeInfo(w,d));}
  function marks(ws){const r=ws.role,s=init(r),m=new Map();for(const d of defs){if(available(r,d))m.set(d.acceptNpc.id,1);if(s.active[d.id]&&ready(r,d))m.set(d.endNpc.id,2);}send(ws,323,w=>{w.u16(m.size);for(const [id,mark]of m)w.i32(id).u8(mark);});}
@@ -183,7 +200,7 @@ module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inve
    // A merchant that also has quest rows keeps its shop row and shopType: otherwise a "buy X" quest
    // (e.g. Mua Thuốc at Lưu Thủ Nghĩa) hides the very shop it needs and can never be finished.
    const funcs=shop?[shop.row,...NPC_MENUS.rows(npc.id)]:NPC_MENUS.rows(npc.id);
-   send(ws,320,w=>{w.i32(npc.id).i32(npc.icon||0).i32(shop?shop.shopType:0).u8(funcs.length);for(const f of funcs)w.i32(f.id).str(f.name).u8(f.kind);w.u8(rows.length);for(const [d,st] of rows)w.i32(d.id).u8(st);w.u8(0).u8(1).u8(0);});return true;
+   send(ws,320,w=>{w.i32(npc.id).i32(npc.icon||0).i32(shop?shop.shopType:0).u8(funcs.length);for(const f of funcs)w.i32(f.id).str(f.name).u8(f.kind);w.u8(rows.length);for(const [d,st] of rows)w.i32(d.id).u8(st);w.u8(0).u8(1).u8(inventory.shopNeed?.(r,npc)||0);});return true;
   }
   const npc=id===305?0:b.readInt32BE(),tid=b.readInt32BE(id===305?0:4),d=byId.get(tid);
   const act=({302:ACT.accept,303:ACT.talk,304:ACT.complete,305:ACT.abandon})[id];
@@ -219,6 +236,6 @@ module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inve
  }
  // Per-tick: objectives counted from owned state (bag, stable, position) change without a packet.
  function refresh(ws){const s=init(ws.role);ws.taskCounts ||= {};let changed=false;for(const id of Object.keys(s.active)){const d=byId.get(Number(id));if(!d)continue;const signature=JSON.stringify([counts(ws.role,d),ready(ws.role,d)]);if(ws.taskCounts[id]!==signature){ws.taskCounts[id]=signature;update(ws,d,stateOf(ws.role,d));changed=true;}}if(changed){save();marks(ws);}}
- return {init,handle,sync,event,refresh,login(ws){send(ws,325,w=>w.u8(ws.role.party||0));sync(ws);},definitions:defs};
+ return {init,handle,sync,event,refresh,needsItem,targets,openObjectives,login(ws){send(ws,325,w=>w.u8(ws.role.party||0));sync(ws);},definitions:defs};
 };
 module.exports.init=init;module.exports.writeInfo=writeInfo;module.exports.validate=validate;module.exports.KINDS=KINDS;module.exports.loadCatalog=loadCatalog;

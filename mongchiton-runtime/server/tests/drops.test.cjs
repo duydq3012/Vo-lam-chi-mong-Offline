@@ -281,3 +281,39 @@ test('a drop inside a private dungeon copy stays in that copy', () => {
   h.pick(inside, coin.id);
   assert.equal(inside.role.copper, 25);
 });
+
+test('auto pickup gives up on a drop when the bag is full and lets the fight go on', () => {
+  const s = setup(), ws = s.player(1);
+  const owner = createDrops({ send: () => {}, world: s.world, save: () => {}, notice: (_, text) => s.notices.push({ text }), grant: () => false,
+    random: () => 0, itemDefs: [{ id: 1001, kind: 3, name: 'Thuốc' }], questDrops: [{ sceneId: 20001, cfgId: 1000, item: 1001 }] });
+  const [first] = owner.killed(ws, s.monster({ cfgId: 1000 })).filter((i) => i.itemId === 1001);
+  for (const id of [...owner.items.keys()]) if (id !== first.id) owner.items.delete(id);
+  assert.equal(owner.items.size, 1);
+  const c = { ...defaults(), isAutoPickUpMoney: 0, isAutoPickUpDrug: 1, isAutoPickUpOther: 1, isAutoPickUpCaiLiao: 1, isAutoPickUpTask: 1 };
+  const anchor = { x: 80, y: 20 };
+  assert.equal(owner.autoPick(ws, c, anchor), true);
+  assert.equal(owner.autoPick(ws, c, anchor), false, 'the drop is skipped, not retried every tick');
+  assert.ok(s.notices.some((n) => /đầy/.test(n.text)));
+});
+
+test('auto pickup equipment filter follows level, faction and quality', () => {
+  const equip = { id: 5, kind: 2, name: 'Đao', limitGrade: 40, party: 2 };
+  const pickedWith = (over) => {
+    const world = new World({ enter: () => {}, leave: () => {} }), sent = [];
+    const drops = createDrops({ send: (_, id) => sent.push(id), world, save: () => {}, notice: () => {}, grant: () => true,
+      itemDefs: [equip], random: () => 0, questDrops: [{ sceneId: 20001, cfgId: 77, item: 5 }] });
+    const ws = { ready: true, role: { id: 1, scene: 20001, x: 80, y: 20, copper: 0, level: 10 } };
+    ws.entity = { id: 1, scene: 20001, x: 80, y: 20, peer: ws };
+    world.add(ws.entity);
+    const item = drops.killed(ws, { cfgId: 77, level: 10, exp: 1, x: 80, y: 20, entity: { scene: 20001 } }).find((i) => i.itemId === 5);
+    for (const id of [...drops.items.keys()]) if (id !== item.id) drops.items.delete(id);
+    Object.assign(item, { category: 'equip', quality: 2 });
+    return drops.autoPick(ws, { ...defaults(), isAutoPickUpEquip: 1, ...over }, { x: 80, y: 20 });
+  };
+  assert.equal(pickedWith({}), true);
+  assert.equal(pickedWith({ isAutoPickUpEquip: 0 }), false);
+  assert.equal(pickedWith({ equipLevel: 40, equipMenpai: 2, equipPinZhi: 2 }), true);
+  assert.equal(pickedWith({ equipLevel: 41 }), false);
+  assert.equal(pickedWith({ equipMenpai: 1 }), false);
+  assert.equal(pickedWith({ equipPinZhi: 3 }), false);
+});

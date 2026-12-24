@@ -96,6 +96,7 @@ function validate(id, b) {
     ...dantianSizes, ...jingjieSizes,                // Đan Điền C 740/742, Cảnh giới C 740/743
     ...flyingSizes,                                  // Hiệu ứng bay C 0xc9e (3230)
     1123: 2, 1124: 3,                                // Đồ Đằng thẻ
+    1140: 0,                                         // Tự chơi: ask for a grinding spot
     700: 7, 707: 7, 708: 4,                          // Đồ Đằng khắc thuộc tính (shared equip family)
     ...equipUpgradeSizes,                            // Rèn trang bị C 701/703/704/710/711/717
     2160: 6, 2161: 6,                                // Danh vọng

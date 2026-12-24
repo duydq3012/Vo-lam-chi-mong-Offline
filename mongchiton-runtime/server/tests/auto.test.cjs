@@ -8,7 +8,7 @@ const {
   readConfig,
   configSize,
 } = require("../src/gameplay/auto.cjs");
-function setup() {
+function setup({ targets, ...deps } = {}) {
   let time = 1000,
     saved = 0,
     packets = [],
@@ -33,10 +33,11 @@ function setup() {
     },
     save: () => saved++,
     definitions: require("../data/skills.json"),
-    targets: () => [target],
+    targets: () => targets || [target],
     cast: (...args) => casts.push(args),
     mana: () => 500,
     now: () => time,
+    ...deps,
   });
   return {
     a,
@@ -187,4 +188,84 @@ test("auto waits for current action to finish without attempting a rejected cast
   s.ws.role.combat={castUntil:1200};
   s.a.handle(s.ws,1121,Buffer.from([1]));s.a.tick(s.ws);assert.equal(s.casts.length,0);
   s.advance(200);s.a.tick(s.ws);assert.equal(s.casts.length,1);
+});
+test("C1140 is answered with S1141 in the client's layout, or sceneId 0 when there is no spot", () => {
+  const spot = { sceneId: 20002, x: 108, y: 19, monsterId: 1140, level: 12, name: "Sơn Tặc" };
+  const s = setup({ spot: () => spot });
+  assert.equal(s.a.handle(s.ws, 1140, Buffer.alloc(0)), true);
+  const b = s.packets.at(-1).b;
+  assert.equal(s.packets.at(-1).id, 1141);
+  assert.deepEqual(
+    [b.readInt32BE(0), b.readInt16BE(4), b.readInt16BE(6), b.readInt32BE(8), b.readUInt16BE(12), b.toString("utf8", 16, 16 + b.readUInt16BE(14))],
+    [20002, 108, 19, 1140, 12, "Sơn Tặc"],
+  );
+  assert.equal(b.length, 16 + Buffer.byteLength("Sơn Tặc"));
+  const none = setup();
+  none.a.handle(none.ws, 1140, Buffer.alloc(0));
+  assert.equal(none.packets.at(-1).b.readInt32BE(0), 0);
+  assert.throws(() => none.a.handle(none.ws, 1140, Buffer.alloc(1)), /length/);
+});
+for (const [label, charSkill] of [["not learned", 51021], ["not an attack of this faction", 53020]])
+  test(`auto falls back to the basic attack when the stored skill is ${label}`, () => {
+    const s = setup();
+    if (charSkill === 53020) s.ws.role.known[charSkill] = { level: 1, slot: 0 };
+    s.ws.role.autoConfig = { ...defaults(), charSkill };
+    s.ws.role.x = 90;
+    s.ws.role.y = 94;
+    s.a.handle(s.ws, 1121, Buffer.from([1]));
+    s.a.tick(s.ws);
+    s.advance(1000);
+    s.a.tick(s.ws);
+    assert.deepEqual(s.casts.map((c) => c[2].readInt32BE()), [50000, 50000]);
+    assert.equal(s.packets.filter((p) => p.id === 112).length, 1, "the player is told once");
+    assert.equal(s.ws.role.autoConfig.charSkill, charSkill, "the stored choice is kept");
+  });
+test("paused time does not use up afkTime", () => {
+  const s = setup();
+  s.ws.role.autoConfig = { ...defaults(), afkTime: 1 };
+  const start = (v) => s.a.handle(s.ws, 1121, Buffer.from([v]));
+  start(1);
+  s.advance(10000);
+  start(2);
+  s.advance(20000);
+  start(2);
+  s.advance(100000);
+  s.a.tick(s.ws);
+  assert.ok(s.ws.auto, "a paused session does not expire");
+  start(1);
+  assert.equal(s.packets.filter((p) => p.id === 1133).at(-1).b.readInt32BE(1), 1);
+  s.advance(49000);
+  s.a.tick(s.ws);
+  assert.ok(s.ws.auto);
+  s.advance(1000);
+  s.a.tick(s.ws);
+  assert.equal(s.ws.auto, null);
+});
+test("auto attacks quest monsters before nearer ones, and the nearest when no quest monster is in range", () => {
+  const near = { id: 1, cfgId: 1000, x: 86, y: 92, hp: 10 }, quest = { id: 2, cfgId: 1010, x: 95, y: 92, hp: 10 };
+  const far = { id: 3, cfgId: 1010, x: 140, y: 92, hp: 10 };
+  const pick = (list) => {
+    const s = setup({ targets: list, questTargets: () => new Set([1010]) });
+    s.a.handle(s.ws, 1121, Buffer.from([1]));
+    s.a.tick(s.ws);
+    return s.packets.find((p) => p.id === 1134).b.readUInt32BE();
+  };
+  assert.equal(pick([near, quest]), 2);
+  assert.equal(pick([near, far]), 1);
+});
+test("isAfkOverComeback acts when the time runs out, not on a manual stop or a scene change", () => {
+  let returned = 0;
+  const s = setup({ finished: () => returned++ });
+  const begin = () => s.a.handle(s.ws, 1121, Buffer.from([1]));
+  const expire = () => { s.advance(61000); s.a.tick(s.ws); };
+  s.ws.role.autoConfig = { ...defaults(), afkTime: 1 };
+  begin(); expire();
+  assert.equal(returned, 0, "flag off");
+  s.ws.role.autoConfig.isAfkOverComeback = 1;
+  begin(); s.a.handle(s.ws, 1121, Buffer.from([0]));
+  begin(); s.ws.role.scene = 20002; s.a.tick(s.ws); s.ws.role.scene = 20001;
+  assert.equal(returned, 0);
+  begin(); expire();
+  assert.equal(returned, 1);
+  assert.equal(s.ws.auto, null);
 });

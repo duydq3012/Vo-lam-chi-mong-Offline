@@ -9,15 +9,18 @@ the kill path.
 
 When a player holds a **kill** (kind 1) or **collect** (kind 3 with a `drop.monsters` source)
 objective whose target monster is **not already live on the current scene**, the server spawns that
-monster next to the player on a walkable tile, visible to that player only, and removes it when the
-quest ends (count met, hand-in, abandon), the player leaves the scene, or logs out.
+monster on a walkable tile, visible to that player only, and removes it when the quest ends (count
+met, hand-in, abandon), the player leaves the scene, or logs out.
+
+- **Where.** At the objective's own `x`,`y` when the player is in the objective's scene: the client's
+  self-play walks there and starts auto-fight, so that is where the target has to be. A solid or
+  occupied tile moves it to the nearest free walkable one (up to 12 tiles). With no point, or nothing
+  free around it, the spawn appears next to the player instead (up to 7 tiles).
 
 - **Scene gate.** A spawn is only created when the player stands on the objective's `sceneId` (where a
-  kill or collect actually counts — `tasks.cjs event()` ignores kills on the wrong scene). For the
-  shipped `server/data/tasks.json` this never fires: `story-tasks.test.cjs` asserts every kill/collect
-  target is already a monster of its own scene, so the monster is already there. The feature is the
-  safety net for a quest whose target is missing from its scene; it is proven with synthetic quests in
-  `server/tests/quest-spawns.test.cjs`.
+  kill or collect actually counts — `tasks.cjs event()` ignores kills on the wrong scene). The authored
+  local quests never need it (`story-tasks.test.cjs` asserts their targets are monsters of their own
+  scene); publisher quests that target elite monsters with no field spawn do.
 - **Data fidelity.** Only monsters with captured data (name / model / maxHp, from
   `resolved-data/original-monsters.json`) are ever spawned, through `monsters.rewards` for the local
   EXP/coin formula. A target with no verified data is skipped — never invented.
@@ -37,7 +40,19 @@ quest ends (count met, hand-in, abandon), the player leaves the scene, or logs o
 ## Quest drops
 
 Quest drops already exist in the project and are driven entirely by `server/data/tasks.json`'s
-objective `drop` field (`{ "monsters": [cfgId…], "chance": 0..1 }`). `tasks.cjs event()` rolls the
+objective `drop` field (`{ "monsters": [cfgId…], "chance": 0..1 }`).
+
+Two publisher collect objectives have no captured drop and no seller, so their drop is a **local rule**
+(marked `"source": "local"` in the data). The item, monster and objective point are captured data:
+
+| quest | item | dropped by | chance |
+|---|---|---|---|
+| 16227 | 20213 Bảo Lam Quán | 1700 Thích Khách Giang Hồ (field spawns in 20013) | 0.5 |
+| 17843 | 20025 Hàn Ngọc Sàng | 1800 Cơ Quan Hung Thú (quest spawn in 20018, also the quest's kill target) | 1 |
+
+Quests 601/602 (items 3004/3005, no scene) are still not completable: their text says to buy the hammers
+in the mall, and the captured mall does not sell them.
+ `tasks.cjs event()` rolls the
 collect item for the player who lands the kill of a named monster, at the configured chance, on the
 objective's scene — see `tasks.cjs` and the `story-tasks.test.cjs` end-to-end case. A quest spawn
 simply feeds that same mechanism: kill the spawned monster and the collect item rolls for the questing

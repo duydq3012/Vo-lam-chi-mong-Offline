@@ -116,3 +116,23 @@ test('DEFAULT_VERIFY falls back to the play.volamcm.com reference models for que
   for (const d of defs) for (const o of d.objectives) if (o.kind === 1)
     assert.ok(DEFAULT_VERIFY(o.id), `publisher quest ${d.id} kill target ${o.id} must resolve`);
 });
+
+test('the spawn stands at the objective point, or the nearest walkable tile, and beside the player as a last resort', () => {
+  const at = (x, y, solid = () => false) => {
+    const dummies = new Map([[SCENE, new Map()]]);
+    const q = create({ send: () => {}, world: makeWorld(), collision: { maps: new Map([[SCENE, { w: 200, h: 200, solid }]]) },
+      actors: key => dummies.get(key), placeKey: ws => ws.role.scene, verify: VERIFY, rewards: row => row,
+      definitions: [{ id: 100, objectives: [{ kind: 1, id: 1000, need: 2, sceneId: SCENE, x, y }] }] });
+    const ws = { ready: true, role: { id: 7, scene: SCENE, x: 50, y: 50, tasks: { active: { 100: { counts: [0] } } } }, entity: { id: 7 } };
+    q.reconcile(ws); q.reconcile(ws);
+    const mobs = liveQuestMobs(dummies);
+    assert.equal(mobs.length, 1);
+    return mobs[0];
+  };
+  const m = at(120, 130);
+  assert.deepEqual([m.x, m.y, m.spawnX, m.spawnY], [120, 130, 120, 130]);
+  const beside = at(120, 130, (x, y) => x === 120 && y === 130);
+  assert.equal(Math.max(Math.abs(beside.x - 120), Math.abs(beside.y - 130)), 1);
+  const fallback = at(120, 130, x => x > 90);
+  assert.equal(Math.max(Math.abs(fallback.x - 50), Math.abs(fallback.y - 50)), 1);
+});
