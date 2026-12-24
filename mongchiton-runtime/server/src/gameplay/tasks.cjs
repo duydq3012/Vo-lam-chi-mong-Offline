@@ -13,6 +13,9 @@
 //   C 305 TaskAbandon   i32 taskId
 //   C 306 TaskDebug     u8 op (1 skip, 2 get), i32 taskId   tester buttons; refused
 //   C 307 TaskAcceptable (empty)                       client asks once for the acceptable list
+//   C 1940 LoopComplete i32 npcId, i32 taskId, i16 slot, i32 mountId, u8 quick   loop-quest hand-in
+//                       (quest types 3, 5, 6); handled as C 304, the instant finish (quick 1) is refused
+//   C 1941/1942 LoopEasier/LoopRicher i32 taskId       refused
 //   S 320 Menu      i32 npcId, i32 bigIcon, i32 shopType, u8 n×{i32 id, str name, u8 kind},
 //                   u8 n×{i32 taskId, u8 state}, u8 n×{transfer row}, u8 face, u8 shopNeed
 //                   menu task state: 0 nhận (accept), 1 đang làm (doing), 2 giao (hand in), 3 đối thoại (talk)
@@ -185,6 +188,15 @@ module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inve
  }
  const NPC_MENUS=require('../data/npc-menus.cjs').load();
  function handle(ws,id,b){
+  // Loop quests (types 3 Hàng ngày, 5 Hàng tuần, 6; the client's looptask module) hand in through C 1940
+  // instead of C 304. Without the item/mount pick or the instant finish (u8 quick) it is the same hand-in.
+  if(id===1941||id===1942){if(b.length!==4)throw Error('task packet length');if(ws.ready)notice(ws,'Chưa mở đổi độ khó hay phần thưởng nhiệm vụ vòng.');return true;}
+  if(id===1940){
+   if(b.length!==15)throw Error('task packet length');
+   if(!ws.ready)return true;
+   if(b[14]){notice(ws,'Chưa mở hoàn thành nhanh nhiệm vụ vòng.');result(ws,ACT.complete,b.readInt32BE(4),false,b.readInt32BE(0));return true;}
+   id=304;b=b.subarray(0,8);
+  }
   if(![300,302,303,304,305,306,307].includes(id))return false;
   const length=({300:4,302:8,303:8,304:8,305:4,306:5,307:0})[id];if(b.length!==length)throw Error('task packet length');
   if(!ws.ready)return true;const r=ws.role,s=init(r);

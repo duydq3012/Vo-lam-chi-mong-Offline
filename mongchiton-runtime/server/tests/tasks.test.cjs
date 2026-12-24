@@ -145,3 +145,20 @@ test('a merchant with quest rows keeps its shop row and shopType, so a buy quest
  // No quest rows at all: hand the packet to the shop handler (inventory.cjs) as before.
  ws.role.tasks.active={};ws.role.tasks.completed[120]=Date.now();assert.equal(t.handle(ws,300,talk(8)),false);
 });
+test('loop quests hand in through the looptask packet 1940; the instant finish and difficulty changes are refused',()=>{
+ const loop={...base,type:3,objectives:[]};
+ const {t,ws,packets}=setup([loop]);
+ const finish=(quick)=>new Writer().i32(7).i32(100).i16(0).i32(0).u8(quick).bytes();
+ t.handle(ws,302,action(7,100));assert.ok(ws.role.tasks.active[100]);
+ assert.equal(t.handle(ws,1940,finish(1)),true);assert.ok(ws.role.tasks.active[100]);
+ assert.deepEqual(parseResult(last(packets,324).b),{act:3,taskId:100,ok:false,npcId:7});
+ assert.equal(t.handle(ws,1941,new Writer().i32(100).bytes()),true);assert.ok(ws.role.tasks.active[100]);
+ t.handle(ws,1940,finish(0));
+ assert.equal(ws.role.tasks.active[100],undefined);assert.ok(ws.role.tasks.completed[100]);assert.equal(ws.role.copper,10);
+ assert.deepEqual(parseResult(last(packets,324).b),{act:3,taskId:100,ok:true,npcId:7});
+ assert.throws(()=>t.handle(ws,1940,Buffer.alloc(8)),/length/);
+});
+test('every objective tied to a map has a point, since self-play walks to it (an objective without x/y sends it nowhere)',()=>{
+ for(const d of require('../data/tasks.json'))for(const v of d.objectives)
+  if(v.sceneId>0)assert.ok(v.x>0&&v.y>0,`${d.id} "${v.name}" has a map but no point`);
+});
