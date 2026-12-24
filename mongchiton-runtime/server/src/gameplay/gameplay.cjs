@@ -160,12 +160,24 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     self,
     sheet,
     // Items that open a panel or grant a weapon, tried before the generic buff rules.
-    useMount:(ws,item)=>mounts.use(ws,item)||tuteng.use(ws,item)||weapon.use(ws,item)||dck.use(ws,item)||luckycard.use(ws,item),
+    useMount:(ws,item)=>mounts.use(ws,item)||tuteng.use(ws,item)||weapon.use(ws,item)||dck.use(ws,item)||luckycard.use(ws,item)||squirrel.use(ws,item),
     // A bow / Động Tiêu (kind 2, position 19) activated from the bag arrives as C261 equip.
     useWeapon:(ws,item)=>weapon.use(ws,item),
     useBuff: (ws,item,def,desc,count,notice) => require('../movement/jump-appearance.cjs').use(ws,item,count,{notify:notice,save,changed:syncJumpAppearance}) || itemBuffs.use(ws,item,def,desc,count,notice),
     transfer,
     resources,
+    // Skill books (kind 5): grant the skill at level 1 and refresh the skill panel.
+    learnSkill: (ws, id) => { ws.role.known[id] ||= { level: 1, slot: 0 }; state(ws); },
+    guildGong: r => guild.gong(r),
+    // Tu Đơn (drugType 12) from the bag: same level-up handling as a kill's EXP.
+    gainExp: (ws, exp) => {
+      const levels = reward(ws.role, exp, 0);
+      if (levels) { ws.role.combat.hp = stats(ws.role).hp; ws.role.combat.mp = stats(ws.role).mp; state(ws); }
+      sheet(ws); self(ws);
+      return levels;
+    },
+    // Chân Khí Đơn (drugType 14): S1210 carries the chân khí bar.
+    info: ws => info(ws),
     // Gear with a known model changes the S116 look (appearance.cjs gearLooks).
     look: ws => { const look = w => { w.u32(ws.role.id); require('./appearance.cjs').write(w, ws.role); }; if (ws.entity) for (const peer of world.observers(ws.entity)) send(peer, 116, look); else send(ws, 116, look); },
     // Publisher-authoritative per-scene shop lists when the optional layer is present, plus the LOCAL
@@ -296,9 +308,10 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
   const thienPhu = require("./thien-phu.cjs")({send,save});
   const yuanpan = require("./yuanpan.cjs")({send,save,grant:(r,id,n)=>inventory.grant(r,id,n),onChange:ws=>inventory.snapshot(ws)});
   const vanBao = require("./van-bao.cjs")({send,save});
+  const squirrel = require("./squirrel.cjs")({send,save,grant:(r,id,n)=>inventory.grant(r,id,n),defs:(ws,ids)=>inventory.held(ws,ids.map(id=>({id}))),onChange:ws=>inventory.snapshot(ws)});
   // Bế Quan (biguan): passive seclusion cultivation (mirrored build). Shares packet 740 (system 4)
   // with the Mạch family; claimed for exp (progression.reward) + chân khí (r.zhenqi). docs/PROTOCOL-BE-QUAN.md.
-  const biguan = require("./biguan.cjs")({send,save,reward,onChange:refreshAll,onZhenqi:ws=>meridian.qi(ws)});
+  const biguan = require("./biguan.cjs")({send,save,reward,onChange:refreshAll,onZhenqi:ws=>meridian.qi(ws),zhenqiMultiplier:r=>itemBuffRules.zhenqiMultiplier(r)});
   // Thoại trong game (voice): recorded push-to-talk clips relayed over chat channels. docs/PROTOCOL-THOAI.md.
   const voice = require("./voice.cjs")({send,clients,save});
   // Phúc lợi (điểm danh / quà online / giftcode), read out of the client; see docs/PROTOCOL-WELFARE.md.
@@ -395,12 +408,16 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     send(ws,212,w=>w.i32(mana(ws)).i32(stats(ws.role).mp));
     send(ws,822,w=>w.i32(jump.pp(ws)).i32(stats(ws.role).pp));
   }
+  // Auto-supply candidates from the catalog's own restore drugs (16 sinh lực, 17 nội lực, 18 thể lực):
+  // [id, value] pairs, so Quy Đơn / Ninh Hoàn / Linh Lộ bought in shops are used too.
+  const CATALOG_DRUGS=Object.fromEntries([16,17,18].map(t=>[t,require("./inventory.cjs").itemDefinitions
+    .filter(d=>d.drugType===t&&(d.drugValue??d.value)>0&&![900001,900002].includes(d.id)).map(d=>[d.id,d.drugValue??d.value])]));
   function supply(ws,c) {
     const r=ws.role,max=stats(r);
     if(currentHp(r)<=0 || effects.blocked(ws.entity))return;
-    const plans=[['hp','isSupplyHP','hpCount','hpType',[[900001,300],[2014,30000]]],
-      ['mp','isSupplyMP','mpCount','mpType',[[900002,150],[2015,30000]]],
-      ['pp','isSupplySP','spCount','spType',[[2016,1000]]]];
+    const plans=[['hp','isSupplyHP','hpCount','hpType',[[900001,300],[2014,30000],...CATALOG_DRUGS[16]]],
+      ['mp','isSupplyMP','mpCount','mpType',[[900002,150],[2015,30000],...CATALOG_DRUGS[17]]],
+      ['pp','isSupplySP','spCount','spType',[[2016,1000],...CATALOG_DRUGS[18]]]];
     for(const [key,flag,threshold,order,choices] of plans){
       const current=key==='hp'?currentHp(r):key==='mp'?mana(ws):jump.pp(ws);
       if(!c[flag] || !c[threshold] || current*100>=max[key]*c[threshold])continue;
@@ -672,6 +689,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     if (lucLong.handle(ws, id, b)) return true;
     if (thienPhu.handle(ws, id, b)) return true;
     if (yuanpan.handle(ws, id, b)) return true;
+    if (squirrel.handle(ws, id, b)) return true;
     if (vanBao.handle(ws, id, b)) return true;
     if (biguan.handle(ws, id, b)) return true;
     if (voice.handle(ws, id, b)) return true;
@@ -912,7 +930,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     amulet, feast, luckycard,
     economy,
     instances, activity, flying,
-    doiPhai, honHoan, lucLong, thienPhu, yuanpan, vanBao,
+    doiPhai, honHoan, lucLong, thienPhu, yuanpan, vanBao, squirrel,
     resources,
     power,
     runtime, movementSpeed, jump,

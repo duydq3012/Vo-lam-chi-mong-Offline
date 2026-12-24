@@ -36,5 +36,5 @@ module.exports=function({send,clients,roles,save,changed=()=>{}}){
  else if(id===1803){const name=q.str(),page=q.u16();q.end();const rows=roles().filter(a=>a.name.includes(name)).slice(Math.max(0,page-1)*20,page*20);send(ws,1822,w=>{w.str(name).u16(page).u8(rows.length);for(const a of rows)w.i32(a.id).str(a.name).u16(a.level).u8(a.party||0);});}
  return true;
  }
- return {handle,login:ws=>{self(ws);tags(ws);}};
+ return {handle,gong:r=>member(own(r),r.id)?.gong||0,login:ws=>{self(ws);tags(ws);}};
 };

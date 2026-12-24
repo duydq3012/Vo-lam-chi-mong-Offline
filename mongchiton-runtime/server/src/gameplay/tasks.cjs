@@ -175,12 +175,15 @@ module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inve
   if(id===306){notice(ws,'Không mở lệnh bỏ qua nhiệm vụ.');return true;}
   if(id===300){const npc=near(r,b.readInt32BE());if(!npc)return false;
    const rows=menu(ws,npc);
-   // Let the existing merchant handler keep its shop menu.
-   if(!rows.length&&['Thuốc','Tạp Hóa','Thợ Rèn','Gấm Vóc','Trang Sức','Luyện Ngựa','Thú Cưỡi'].includes(npc.nickname))return false;
+   // A merchant with no quest rows keeps the shop handler's own menu (inventory.cjs).
+   const shop=require('./inventory.cjs').merchantInfo(npc);
+   if(!rows.length&&shop)return false;
    for(const [d] of rows)info(ws,d);
    // Function rows (Thủ Khố, Cường hóa, Ghép, Đá Quý...): captured menus first, then the local table (data/npc-menus.cjs).
-   const funcs=NPC_MENUS.rows(npc.id);
-   send(ws,320,w=>{w.i32(npc.id).i32(npc.icon||0).i32(0).u8(funcs.length);for(const f of funcs)w.i32(f.id).str(f.name).u8(f.kind);w.u8(rows.length);for(const [d,st] of rows)w.i32(d.id).u8(st);w.u8(0).u8(1).u8(0);});return true;
+   // A merchant that also has quest rows keeps its shop row and shopType: otherwise a "buy X" quest
+   // (e.g. Mua Thuốc at Lưu Thủ Nghĩa) hides the very shop it needs and can never be finished.
+   const funcs=shop?[shop.row,...NPC_MENUS.rows(npc.id)]:NPC_MENUS.rows(npc.id);
+   send(ws,320,w=>{w.i32(npc.id).i32(npc.icon||0).i32(shop?shop.shopType:0).u8(funcs.length);for(const f of funcs)w.i32(f.id).str(f.name).u8(f.kind);w.u8(rows.length);for(const [d,st] of rows)w.i32(d.id).u8(st);w.u8(0).u8(1).u8(0);});return true;
   }
   const npc=id===305?0:b.readInt32BE(),tid=b.readInt32BE(id===305?0:4),d=byId.get(tid);
   const act=({302:ACT.accept,303:ACT.talk,304:ACT.complete,305:ACT.abandon})[id];

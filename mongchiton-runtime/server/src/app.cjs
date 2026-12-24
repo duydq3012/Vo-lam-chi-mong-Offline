@@ -471,7 +471,7 @@ const admin = require("./admin/http.cjs")({
     for (const m of [gameplay.weapon, gameplay.dugu, gameplay.dck, gameplay.gl18, gameplay.dantian, gameplay.jingjie,
       gameplay.tuteng, gameplay.prestige, gameplay.mentor, gameplay.wedding,
       gameplay.arena, gameplay.huashan, gameplay.flying, gameplay.amulet, gameplay.feast, gameplay.luckycard,
-      gameplay.doiPhai, gameplay.honHoan, gameplay.lucLong, gameplay.thienPhu, gameplay.yuanpan, gameplay.vanBao,
+      gameplay.doiPhai, gameplay.honHoan, gameplay.lucLong, gameplay.thienPhu, gameplay.yuanpan, gameplay.vanBao, gameplay.squirrel,
       gameplay.welfare, gameplay.achievements]) m.login(ws);
     const look = w => { w.u32(r.id); appearance.write(w, r); };
     if (ws.entity) for (const peer of world.observers(ws.entity)) send(peer, 116, look);
@@ -507,9 +507,21 @@ autoTimer.unref();
 const mobSpeech = require("./gameplay/mob-speech.cjs")({ send, world, table: mobtalk.table });
 const mobSpeechTimer = setInterval(() => { for (const ws of clients) { try { mobSpeech.tick(ws); } catch (e) { console.error("mob speech", e.message); } } }, 500);
 mobSpeechTimer.unref();
+// A connected player keeps their session alive: once half the TTL has passed it is renewed (sliding).
+// Without this the session expired exactly SESSION_TTL_MS after login and the next packet kicked the
+// player with "Phiên đăng nhập hết hạn" (the client never renews it and stops reconnecting after that
+// kick). A token that is gone (logout, admin revoke) cannot be renewed, so that kick still happens.
+function renewSession(ws) {
+  if (!ws.sessionToken || ws.renewing || Date.now() < ws.sessionExpires - config.sessionTtlMs / 2) return;
+  ws.renewing = true;
+  Promise.resolve(sessions.touch(ws.sessionToken))
+    .then((expires) => { if (expires) ws.sessionExpires = expires; })
+    .catch(() => { /* store unavailable: keep the current expiry, retry on the next ping */ })
+    .finally(() => { ws.renewing = false; });
+}
 const pingTimer = setInterval(() => {
   for (const peer of clients)
-    if (peer.role) send(peer, 10002, (w) => w.f64(Date.now()).u16(0));
+    if (peer.role) { send(peer, 10002, (w) => w.f64(Date.now()).u16(0)); renewSession(peer); }
 }, 5000);
 pingTimer.unref();
 // Logout work for one socket, run once: on its close event, or at once when a newer login of the same
@@ -692,7 +704,7 @@ wss.on("connection", (ws) => {
           gameplay.pvp.login(ws);
           gameplay.flying.login(ws);                     // Hiệu ứng bay (S 0xc9f); pushes only if the role owns any
           // Newer-build 29ee050459b0 ADD-SAFE panels; each pushes only if the role uses it (dormant for the mirror).
-          for (const m of [gameplay.doiPhai, gameplay.honHoan, gameplay.lucLong, gameplay.thienPhu, gameplay.yuanpan, gameplay.vanBao]) m.login(ws);
+          for (const m of [gameplay.doiPhai, gameplay.honHoan, gameplay.lucLong, gameplay.thienPhu, gameplay.yuanpan, gameplay.vanBao, gameplay.squirrel]) m.login(ws);
           gameplay.inventory.qualities(ws);              // S1442: item quality colours (docs/ITEM-ASSETS.md)
           gameplay.equipSets.sync(ws);                   // S1214: combination-set counts, only when any is non-zero
           gameplay.welfare.login(ws);                    // Phúc lợi: count the login day, push the Hint dots
