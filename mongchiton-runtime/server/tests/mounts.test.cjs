@@ -20,7 +20,9 @@ test('capture without quests validates scene, range, timer and ownership; moving
  const m=create({send:()=>{},save:()=>{},speed:()=>150,onChange:()=>{},world,now:()=>now,wildDefinitions:[{entityId:600001,scene:20030,cfgId:12111,horseId:12111,x:11,y:11,taskId:100}]});
  m.login(ws);assert.equal(ws.role.mounts.list.length,0);
  ws.role.scene=20001;m.handle(ws,354,body(600001));assert.equal(ws.mountCapture,undefined);
- ws.role.scene=20030;m.handle(ws,354,body(600001));assert.ok(ws.mountCapture);
+ ws.role.scene=20030;ws.role.x=16;m.handle(ws,354,body(600001));assert.equal(ws.mountCapture,undefined,'5 tiles is too far');
+ ws.role.x=14;ws.role.y=14;m.handle(ws,354,body(600001));assert.ok(ws.mountCapture,'the client starts a capture from 3 tiles away');
+ ws.role.x=10;ws.role.y=10;m.handle(ws,354,body(600001));assert.ok(ws.mountCapture);
  m.handle(ws,357,Buffer.alloc(0));assert.equal(ws.role.mounts.list.length,0);
  ws.role.x++;m.tick(ws);assert.equal(ws.mountCapture,undefined);
  m.handle(ws,354,body(600001));now=3001;m.handle(ws,357,Buffer.alloc(0));

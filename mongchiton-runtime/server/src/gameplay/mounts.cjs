@@ -52,7 +52,10 @@ module.exports=function({send,save,onChange,canRide=()=>true,speed,world,invento
     wild.set(d.entityId,horse);world.add(horse.entity);
   }}
   function cancel(ws){delete ws.mountCapture;send(ws,362,w=>w.u8(0).u16(0));}
-  function captureValid(ws,c){const r=ws.role,d=wild.get(c.entityId);return d&&r.scene===d.scene&&r.x===c.x&&r.y===c.y&&Math.max(Math.abs(r.x-d.x),Math.abs(r.y-d.y))<=2&&canRide(ws)&&init(r).list.length<init(r).maxSlot;}
+  // The client starts a capture from 3 tiles (main.js y6) once it stops walking; one more tile covers the
+  // server's copy of the role position trailing the client's by a step.
+  const CAPTURE_RANGE=4;
+  function captureValid(ws,c){const r=ws.role,d=wild.get(c.entityId);return d&&r.scene===d.scene&&r.x===c.x&&r.y===c.y&&Math.max(Math.abs(r.x-d.x),Math.abs(r.y-d.y))<=CAPTURE_RANGE&&canRide(ws)&&init(r).list.length<init(r).maxSlot;}
   function capture(ws,id,b){
     if(b.length!==(id===354?4:0))throw Error('mount capture length');
     if(!ws.ready)return true;
