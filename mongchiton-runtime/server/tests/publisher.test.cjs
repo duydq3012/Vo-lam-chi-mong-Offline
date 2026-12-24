@@ -96,6 +96,56 @@ test('a publisher scene sells exactly its shop-items list, split across its merc
     'the union across the scene merchants is exactly the publisher list');
 });
 
+test('every NPC whose captured menu has a shop row opens it, with the captured shopType (Vũ Khí, Bí Kíp, Chủ Tiệm Tạp Hóa...)', { skip: !present }, () => {
+  // These used to be refused because the server only knew seven merchant nicknames.
+  const menus = require('../../resolved-data/captured/npc-menus.json').menus;
+  const shopNpcs = Object.entries(menus).filter(([, m]) => m.shopType > 0 && (m.funcs || []).some(f => f.kind === 1));
+  assert.ok(shopNpcs.length >= 13);
+  for (const [id, m] of shopNpcs) {
+    const npc = require('../../resolved-data/scene/' + m.scene + '.json').npcs.find(n => n.id === Number(id));
+    const { packets, openGoods } = invWithShops({ scene: m.scene, x: npc.x, y: npc.y, copper: 0 });
+    openGoods(npc.id);
+    const shop = packets.find(p => p.id === 246);
+    assert.equal(shop.b[4], m.shopType, npc.name + ' shopType');
+  }
+  const vuongQuan = require('../../resolved-data/scene/20002.json').npcs.find(n => n.id === 1638);
+  const { openGoods } = invWithShops({ scene: 20002, x: vuongQuan.x, y: vuongQuan.y, copper: 0 });
+  assert.ok(openGoods(1638).includes(101111), 'Vương Quần (Vũ Khí) sells weapons');
+});
+
+test('selling to an NPC follows the client: flag bit 1 sells (even at salePrice 0), no bit 1 is refused with a notice', { skip: !present }, () => {
+  const npc = require('../../resolved-data/scene/20001.json').npcs.find(n => n.id === 1030);
+  const defs = new Map(createInventory.itemDefinitions.map(d => [d.id, d]));
+  const free = [...defs.values()].find(d => (d.flags & 1) && !d.salePrice && d.kind !== 2);
+  const priced = [...defs.values()].find(d => (d.flags & 1) && d.salePrice > 0 && d.kind !== 2);
+  const locked = [...defs.values()].find(d => d.flags !== undefined && !(d.flags & 1) && d.kind !== 2);
+  const role = { scene: 20001, x: npc.x, y: npc.y, copper: 0, inventory: { pages: 1, originalCatalogVersion: 2,
+    slots: [{ slot: 100, id: free.id, count: 3 }, { slot: 101, id: priced.id, count: 2 }, { slot: 102, id: locked.id, count: 1 }] } };
+  const { call, packets, openGoods } = invWithShops(role);
+  openGoods(1030);
+  const sell = (id, slot, n) => { packets.length = 0; call(268, w => w.i32(1030).i32(id).i32(n).i16(slot)); };
+  sell(free.id, 100, 3);
+  assert.ok(!role.inventory.slots.some(s => s.slot === 100), free.name + ' (salePrice 0) is sold');
+  assert.equal(role.copper, 0);
+  sell(priced.id, 101, 2);
+  assert.equal(role.copper, Math.floor(priced.salePrice * 2 * 0.5), priced.name + ' pays half price (bound)');
+  sell(locked.id, 102, 1);
+  assert.ok(role.inventory.slots.some(s => s.slot === 102), locked.name + ' (no flag bit 1) stays');
+  assert.match(packets.find(p => p.id === 112).b.toString(), /không thể bán/);
+});
+
+test('opening a shop sends the S240 defs of its goods first, so the client list shows them (Linh Lộ at Lưu Thủ Nghĩa)', { skip: !present }, () => {
+  // The client's shop list skips any row whose definition it does not hold; Linh Lộ (30301) is the
+  // Mua Thuốc quest item and is not part of the login defs.
+  const npc = require('../../resolved-data/scene/20001.json').npcs.find(n => n.id === 1030);
+  const { packets, openGoods } = invWithShops({ scene: 20001, x: npc.x, y: npc.y, copper: 0 });
+  assert.ok(openGoods(1030).includes(30301), 'Lưu Thủ Nghĩa sells Linh Lộ');
+  const shopAt = packets.findIndex(p => p.id === 246), defs = packets.slice(0, shopAt).filter(p => p.id === 240);
+  const { parseDefs } = require('../src/data/item-def-wire.cjs');
+  const sent = new Set(defs.flatMap(p => parseDefs(p.b).map(d => d.id)));
+  assert.ok(sent.has(30301), 'Linh Lộ definition goes out before the S246 shop list');
+});
+
 test('a preset-star/opt weapon bought from a publisher shop arrives with its presets on the instance', { skip: !present }, () => {
   // 101111 Mộc Côn (task-items.json): presetStars [1,1,1], presetOpts, presetInnate 6, a Thợ Rèn weapon at 20001.
   const def = catalogById.get(101111);

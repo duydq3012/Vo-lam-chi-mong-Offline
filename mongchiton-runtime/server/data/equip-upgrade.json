@@ -7,9 +7,9 @@
   },
 
   "strengthen": {
-    "_comment": "Cường hóa (op 1, start packet C701). Raises the item's enhancement level, stored in the instance `stars` array (LOCAL: the level is encoded as an array of that many 1-bytes, so a client that counts stars and one that sums them both read the same level). Material = Đá Thăng Cấp (1004). Optional Đá May Mắn (1011) crystals raise the success rate (C701 `extra` byte = how many to spend). At/above safeLevel a failure drops one level unless a Hồn Phù (1006) is held (then it is consumed to hold the level). Arrays are indexed by the CURRENT level (0 = unenhanced); index L governs the L -> L+1 attempt.",
+    "_comment": "Cường hóa (op 1, start packet C701). Raises the item's enhancement level, stored in the instance `stars` array (LOCAL: the level is encoded as an array of that many 1-bytes, so a client that counts stars and one that sums them both read the same level). Material = Đá Kim Cương (1001): the client's own strengthen material (main.js strengthen tab `material: Diamond`, text 'Kim Cương'), and the id it sends in C701. Optional Đá May Mắn (1011) crystals raise the success rate (C701 `extra` byte = how many to spend). At/above safeLevel a failure drops one level unless a Hồn Phù (1006) is held (then it is consumed to hold the level). Arrays are indexed by the CURRENT level (0 = unenhanced); index L governs the L -> L+1 attempt.",
     "op": 1, "infoPacket": 700, "startPacket": 701, "maxLevel": 15,
-    "material": 1004, "materialName": "Đá Thăng Cấp",
+    "material": 1001, "materialName": "Đá Kim Cương",
     "luckyItem": 1011, "luckyName": "Đá May Mắn", "luckyBoost": 500, "luckyMax": 10,
     "protectItem": 1006, "protectName": "Hồn Phù", "safeLevel": 6,
     "rate":          [10000, 9500, 9000, 8200, 7400, 6500, 5600, 4700, 3800, 3000, 2300, 1700, 1200, 800, 500],

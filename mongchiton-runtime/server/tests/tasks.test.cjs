@@ -131,3 +131,17 @@ test('sync drops quests the client still shows after an admin clear',()=>{
  ws.role.tasks={active:{},completed:{100:1}};packets.length=0;t.sync(ws);
  assert.deepEqual(packets.filter(p=>p.id===322).map(p=>parseUpdate(p.b)),[{id:100,state:3,counts:[0]}]);
 });
+test('a merchant with quest rows keeps its shop row and shopType, so a buy quest can be finished there',()=>{
+ const shopNpc={...npc,id:8,type:3,nickname:'Thuốc',icon:3},buy={...base,id:120,acceptNpc:shopNpc,endNpc:shopNpc,objectives:[{kind:3,id:2014,need:1}]};
+ const packets=[],ws={ready:true,role:{level:5,party:1,scene:1,x:10,y:10,copper:0}};
+ const t=create({definitions:[buy],send:(ws,id,fn)=>{const w=new Writer();fn(w);packets.push({id,b:w.bytes()})},save:()=>{},scenes:new Map([[1,{npcs:[shopNpc]}]]),reward:()=>{},onChange:()=>{},inventory:{grant:()=>true,snapshot:()=>{}}});
+ // Quest offered at the merchant: the menu carries both the quest row and the shop row (type 4 = Thuốc).
+ assert.equal(t.handle(ws,300,talk(8)),true);
+ let m=parseMenu(last(packets,320).b);
+ assert.equal(m.shopType,4);assert.deepEqual(m.funcs[0],{id:1,name:'Mua bán vật phẩm',kind:1});assert.deepEqual(m.tasks,[{id:120,state:0}]);
+ // Quest active ("đang làm"): the shop row must still be there.
+ t.handle(ws,302,action(8,120));t.handle(ws,300,talk(8));m=parseMenu(last(packets,320).b);
+ assert.equal(m.shopType,4);assert.equal(m.funcs[0].name,'Mua bán vật phẩm');assert.deepEqual(m.tasks,[{id:120,state:1}]);
+ // No quest rows at all: hand the packet to the shop handler (inventory.cjs) as before.
+ ws.role.tasks.active={};ws.role.tasks.completed[120]=Date.now();assert.equal(t.handle(ws,300,talk(8)),false);
+});

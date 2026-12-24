@@ -21,6 +21,13 @@ function load(file = CAPTURED, local = require('../../data/npc-functions.json'))
     if (m && Array.isArray(m.funcs)) return m.funcs.filter(f => f && f.kind === 0 && Number.isInteger(f.id) && typeof f.name === 'string');
     return (local[id] || []).map(f => ({ id: f.id, name: f.name, kind: 0 }));
   };
-  return { rows, captured: id => Boolean(captured[id]), count: Object.keys(captured).length };
+  // The captured shop of an NPC: the original shopType plus its kind-1 row ("Giao dịch"), or null when the
+  // capture has no shop row (e.g. Danh Vọng's prestige shop is a kind-0 function, not a goods shop).
+  const shop = id => {
+    const m = captured[id];
+    const f = m && Array.isArray(m.funcs) && m.funcs.find(f => f && f.kind === 1 && Number.isInteger(f.id) && typeof f.name === 'string');
+    return f && Number.isInteger(m.shopType) && m.shopType > 0 ? { shopType: m.shopType, row: { id: f.id, name: f.name, kind: 1 } } : null;
+  };
+  return { rows, shop, captured: id => Boolean(captured[id]), count: Object.keys(captured).length };
 }
 module.exports = { load, CAPTURED };

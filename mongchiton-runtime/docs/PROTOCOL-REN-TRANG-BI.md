@@ -128,8 +128,8 @@ so none of this is dormant-for-the-mirror code.
 1. **C700 Info** `u8 op · i16 slot · i32 extra` → **S720** with the op's `rate`, copper `cost`,
    `material`, `count`, `reward 0` and `extra` = the item's current level. Ops 1/3/15/17 and the gem
    op 11 are answered; op 14 belongs to `tuteng.cjs` (which runs first), every other op falls through.
-2. **C701 Strengthen** `i16 slot · i32 material · u8 extra(lucky crystals)` → charge copper + Đá Thăng
-   Cấp (1004), optionally spend Đá May Mắn (1011) to raise the rate, roll, then:
+2. **C701 Strengthen** `i16 slot · i32 material · u8 extra(lucky crystals)` → charge copper + Đá Kim
+   Cương (1001, the client's own strengthen material `x.Diamond`), optionally spend Đá May Mắn (1011) to raise the rate, roll, then:
    - success → `stars` length +1, **S722** `ok 1`;
    - failure below `safeLevel` → level unchanged; at/above `safeLevel` → level −1 unless a Hồn Phù
      (1006) is held (then it is consumed to hold the level), **S722** `ok 0`;
@@ -163,7 +163,7 @@ level rises too**.
 |---|---|---|---|---|
 | success | 100% | 65% | 23% | 5% |
 | đồng | 2 000 | 48 000 | 330 000 | 1 300 000 |
-| Đá Thăng Cấp (1004) | 1 | 4 | 12 | 27 |
+| Đá Kim Cương (1001) | 1 | 4 | 12 | 27 |
 | +atk this step (weapon) | 4 | 13 | 38 | 80 |
 
 **Stat gain of Cường hóa follows the item's base stats.** When the definition has any base stat > 0,
@@ -195,7 +195,7 @@ catalog and are substituted (named in the data file):
 - reroll material **Tẩy Luyện Thạch (x.Wash 1002)** → **Đá Tinh Luyện (1003)**;
 - ascend irons **Thượng Cổ Huyền Thiết (9354) / Thần Thiết (9356)** → **Đá Huyền Tinh (9109)**.
 
-Everything else (Đá Thăng Cấp 1004, Đá May Mắn 1011, Hồn Phù 1006, Đá Dưỡng Thiên 1021, gems
+Everything else (Đá Kim Cương 1001, Đá May Mắn 1011, Hồn Phù 1006, Đá Dưỡng Thiên 1021, gems
 6101-6106) is a real catalog id.
 
 ## Trang bị tổ hợp — S1214 Sets (`gameplay/equip-sets.cjs`)
