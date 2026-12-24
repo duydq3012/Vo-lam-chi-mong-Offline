@@ -69,6 +69,7 @@ module.exports = function createBiguan({
   reward, // progression.reward(role, exp, copper) -> levels gained
   onChange = () => {}, // sheet + self + inventory snapshot
   onZhenqi = () => {}, // meridian.qi(ws), the chân khí packet (751)
+  zhenqiMultiplier = () => 1, // Chân Khí x2 buff factor for a role (item-buffs.cjs)
   now = Date.now,
 }) {
   const notice = (ws, text) => send(ws, 112, (w) => w.u8(1).str(text));
@@ -106,7 +107,7 @@ module.exports = function createBiguan({
       }
     }
     const exp = base.exp * mult,
-      zhenqi = base.zhenqi * mult;
+      zhenqi = base.zhenqi * mult * zhenqiMultiplier(r);
     // Cultivation reward goes through the existing paths: exp via progression.reward (handles
     // leveling), chân khí into r.zhenqi.now the way meridian/weapon spend and refill it.
     if (exp > 0) reward(r, exp, 0);
