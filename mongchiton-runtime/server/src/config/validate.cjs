@@ -1,0 +1,178 @@
+// Checks an admin-submitted config before it is saved. Returns a list of Vietnamese error strings
+// (empty = valid) and a normalised copy (item `name` fields refreshed from the catalog).
+//
+// Generic rules, applied to every config by walking the whole tree:
+// - the value keeps the default's top-level shape and every top-level key of the default;
+// - a reward-like object ({ id|itemId, count|weight }) names a catalog item; a `sect` map's ids too;
+// - every value keeps the JSON type of the matching default value (number, string, array, ...); the
+//   keys of a plain default object must stay; array rows are checked against the merged default rows;
+// - `chance`/`bossChance`-like numbers are in [0, 1]; weights are ≥ 0; counts are in the form the
+//   owning module reads (see RANGE_COUNT) and at most MAX_COUNT;
+// - minLevel ≤ maxLevel.
+// Per-config rules sit in SPECIFIC.
+const MONEY = -1;
+// Sóc Báu writes a prize count as i16 (squirrel.cjs writeAward); LOCAL: the same ceiling applies to
+// every reward row, far above anything a reward needs.
+const MAX_COUNT = 32767;
+const I32_MAX = 2147483647;
+// drops.cjs rolls `count` as [lo, hi]; every other module grants it as one integer. A plain number
+// in a drop table is stored as [n, n].
+const RANGE_COUNT = new Set(['drop-rules', 'drop-tables']);
+// Objects keyed by data (a giftcode, a box id), not by field name: keys may be added or removed.
+const MAP_PATHS = { giftcodes: new Set(['codes']) };
+const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+const num = v => typeof v === 'number' && Number.isFinite(v);
+const kind = v => v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v;
+const KIND_NAME = { number: 'số', string: 'chuỗi', boolean: 'đúng/sai', array: 'danh sách', object: 'nhóm' };
+
+// Merges sample values into one template; a key whose samples disagree on type is left unchecked.
+const MIXED = Symbol('mixed');
+function merge(a, b) {
+  if (a === undefined) return b;
+  if (a === MIXED || kind(a) !== kind(b)) return MIXED;
+  if (Array.isArray(a)) return [...a, ...b];
+  if (isObj(a)) {
+    const out = { ...a };
+    for (const [k, v] of Object.entries(b)) out[k] = merge(out[k], v);
+    return out;
+  }
+  return a;
+}
+const rowTemplate = rows => rows.reduce((t, r) => merge(t, r), undefined);
+
+function shape(value, def, at, ctx, errors, required) {
+  if (def === undefined || def === null || def === MIXED) return;
+  const where = at || '(gốc)';
+  if (kind(value) !== kind(def)) { errors.push(`${where}: phải là ${KIND_NAME[kind(def)] || kind(def)}.`); return; }
+  if (Array.isArray(def)) {
+    const t = rowTemplate(def);
+    value.forEach((v, i) => shape(v, t, `${at}[${i}]`, ctx, errors, false));
+    return;
+  }
+  if (!isObj(def)) return;
+  if (ctx.maps.has(at) || (Object.keys(def).length && Object.keys(def).every(k => /^-?\d+$/.test(k)))) {
+    const t = rowTemplate(Object.values(def));
+    for (const [k, v] of Object.entries(value)) shape(v, t, `${at ? at + '.' : ''}${k}`, ctx, errors, false);
+    return;
+  }
+  for (const [k, d] of Object.entries(def)) {
+    const p = `${at ? at + '.' : ''}${k}`;
+    if (!(k in value)) { if (required && at) errors.push(`${p}: thiếu mục này.`); continue; }
+    shape(value[k], d, p, ctx, errors, required);
+  }
+}
+
+function walk(value, at, ctx, errors) {
+  if (Array.isArray(value)) { value.forEach((v, i) => walk(v, `${at}[${i}]`, ctx, errors)); return; }
+  if (!isObj(value)) return;
+  const where = at || '(gốc)';
+  const idKey = 'itemId' in value ? 'itemId' : ('id' in value && ('count' in value || 'weight' in value)) ? 'id' : null;
+  if (idKey) {
+    const id = value[idKey];
+    if (!Number.isInteger(id) || (id !== MONEY && !ctx.items.has(id) && !ctx.extraIds.has(id))) errors.push(`${where}: vật phẩm ${JSON.stringify(id)} không có trong danh mục.`);
+    else if (typeof value.name === 'string' && typeof ctx.items.get(id)?.name === 'string') value.name = ctx.items.get(id).name;
+  }
+  if (isObj(value.sect)) for (const [party, id] of Object.entries(value.sect))
+    if (!ctx.items.has(id) && !ctx.extraIds.has(id)) errors.push(`${where}.sect[${party}]: vật phẩm ${JSON.stringify(id)} không có trong danh mục.`);
+  for (const [k, v] of Object.entries(value)) {
+    const p = `${at ? at + '.' : ''}${k}`;
+    if (/chance$/i.test(k) && !ctx.wideChance.has(k) && v !== undefined && !(num(v) && v >= 0 && v <= 1)) errors.push(`${p}: tỷ lệ phải từ 0 đến 1 (0–100%).`);
+    if (k === 'weight' && !(num(v) && v >= 0)) errors.push(`${p}: trọng số phải là số ≥ 0.`);
+    if (k === 'count' && (idKey || 'sect' in value)) {
+      if (ctx.rangeCount && Number.isInteger(v)) value[k] = [v, v];
+      const c = value[k], inRange = n => Number.isInteger(n) && n >= 1 && n <= MAX_COUNT;
+      if (ctx.rangeCount) {
+        if (!(Array.isArray(c) && c.length === 2 && c.every(inRange) && c[0] <= c[1])) errors.push(`${p}: số lượng phải là [ít nhất, nhiều nhất], số nguyên từ 1 đến ${MAX_COUNT}.`);
+      } else if (!inRange(c)) errors.push(`${p}: số lượng phải là một số nguyên từ 1 đến ${MAX_COUNT}.`);
+    }
+    if (/^(min|max)Level$/.test(k) && !(Number.isInteger(v) && v >= 0)) errors.push(`${p}: cấp phải là số nguyên ≥ 0.`);
+  }
+  if (num(value.minLevel) && num(value.maxLevel) && value.minLevel > value.maxLevel) errors.push(`${where}: minLevel lớn hơn maxLevel.`);
+  for (const [k, v] of Object.entries(value)) walk(v, `${at ? at + '.' : ''}${k}`, ctx, errors);
+}
+
+const SPECIFIC = {
+  'drop-rules'(v, errors) {
+    for (const tier of ['normal', 'boss']) {
+      const t = v[tier];
+      if (!isObj(t) || !(Number.isInteger(t.maxPerKill) && t.maxPerKill >= 1 && t.maxPerKill <= 50)) errors.push(`${tier}.maxPerKill: từ 1 đến 50.`);
+      if (t?.money && !(num(t.money.multiplier) && t.money.multiplier >= 0)) errors.push(`${tier}.money.multiplier: số ≥ 0.`);
+    }
+    for (const k of ['protectMs', 'despawnMs']) if (!(Number.isInteger(v[k]) && v[k] >= 0)) errors.push(`${k}: số nguyên ≥ 0 (mili giây).`);
+    if (!Array.isArray(v.pools)) errors.push('pools: phải là danh sách.');
+    else v.pools.forEach((p, i) => { if (!Array.isArray(p.items)) errors.push(`pools[${i}].items: phải là danh sách.`); });
+  },
+  'drop-tables'(v, errors) {
+    // drops.cjs indexes every band's cfgIds and rolls every pool's items: a missing list breaks the
+    // drop index (and the boot, since drops.cjs builds it at load).
+    const pools = (list, at) => {
+      if (!Array.isArray(list)) { errors.push(`${at}: phải là danh sách.`); return; }
+      list.forEach((p, i) => { if (!isObj(p) || !Array.isArray(p.items)) errors.push(`${at}[${i}].items: phải là danh sách.`); });
+    };
+    if (!Array.isArray(v.bands)) errors.push('bands: phải là danh sách.');
+    else v.bands.forEach((b, i) => {
+      if (!isObj(b)) { errors.push(`bands[${i}]: nội dung không hợp lệ.`); return; }
+      if (!Array.isArray(b.cfgIds) || !b.cfgIds.every(Number.isInteger)) errors.push(`bands[${i}].cfgIds: phải là danh sách mã quái (số nguyên).`);
+      pools(b.pools, `bands[${i}].pools`);
+    });
+    pools(v.boss?.bonus, 'boss.bonus');
+  },
+  squirrel(v, errors, ctx) {
+    for (const [box, rows] of Object.entries(v.boxes || {})) {
+      if (!Array.isArray(rows)) { errors.push(`boxes.${box}: phải là danh sách.`); continue; }
+      const usable = new Set(rows.filter(e => ctx.items.has(e.itemId) && e.count > 0 && e.weight > 0).map(e => `${e.itemId}:${e.count}`));
+      if (usable.size < 16) errors.push(`boxes.${box}: cần ít nhất 16 giải khác nhau có trọng số > 0 (đang có ${usable.size}), vì mỗi lần quay hiện 16 ô.`);
+    }
+  },
+  giftcodes(v, errors) {
+    if (!isObj(v.codes)) { errors.push('codes: phải là bảng mã.'); return; }
+    const seen = new Set();
+    for (const [code, def] of Object.entries(v.codes)) {
+      const key = code.trim().toUpperCase();
+      if (!/^[A-Z0-9_-]{3,32}$/.test(key)) errors.push(`Mã "${code}": 3–32 ký tự chữ, số, - hoặc _.`);
+      if (seen.has(key)) errors.push(`Mã "${code}" bị trùng (không phân biệt hoa thường).`);
+      seen.add(key);
+      if (!isObj(def)) { errors.push(`Mã "${code}": nội dung không hợp lệ.`); continue; }
+      for (const k of ['copper', 'gold', 'maxUses']) if (def[k] !== undefined && !(Number.isInteger(def[k]) && def[k] >= 0)) errors.push(`Mã "${code}".${k}: số nguyên ≥ 0.`);
+      // S.Code carries the copper and gold amounts as i32.
+      for (const k of ['copper', 'gold']) if (Number.isInteger(def[k]) && def[k] > I32_MAX) errors.push(`Mã "${code}".${k}: tối đa ${I32_MAX}.`);
+      // welfare.cjs reads the expiry as `${expires}T23:59:59`, so only YYYY-MM-DD works there.
+      if (def.expires !== undefined && def.expires !== '' && !validDay(def.expires)) errors.push(`Mã "${code}".expires: ngày không hợp lệ (YYYY-MM-DD).`);
+    }
+  },
+};
+
+// What the default file already uses is accepted as is: server-local item ids that are not in the
+// shared catalog (e.g. Nguyên Bàn prizes) and chance keys that the default counts per 10000.
+function scan(value, out) {
+  if (Array.isArray(value)) { for (const v of value) scan(v, out); return out; }
+  if (!isObj(value)) return out;
+  for (const k of ['itemId', 'id']) if (Number.isInteger(value[k])) out.ids.add(value[k]);
+  for (const [k, v] of Object.entries(value)) { if (/chance$/i.test(k) && num(v) && v > 1) out.wide.add(k); scan(v, out); }
+  return out;
+}
+
+function validDay(s) {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+// `base.items` is the item catalog (Map id -> def). `ANY_ITEM` skips the catalog check, for callers
+// that cannot load the catalog (the boot-time override check in store.cjs).
+const ANY_ITEM = { has: () => true, get: () => undefined };
+
+function validate(name, value, defaults, base) {
+  const errors = [];
+  const known = scan(defaults, { ids: new Set(), wide: new Set() });
+  const ctx = { ...base, extraIds: known.ids, wideChance: known.wide, rangeCount: RANGE_COUNT.has(name), maps: MAP_PATHS[name] || new Set() };
+  if (Array.isArray(defaults) !== Array.isArray(value) || typeof value !== 'object' || value === null) return { errors: ['Dữ liệu phải cùng kiểu với bản mặc định.'], value };
+  const copy = structuredClone(value);
+  if (isObj(defaults)) for (const k of Object.keys(defaults)) if (!(k in copy)) errors.push(`Thiếu mục "${k}".`);
+  walk(copy, '', ctx, errors);
+  shape(copy, defaults, '', ctx, errors, true);
+  SPECIFIC[name]?.(copy, errors, ctx);
+  return { errors: [...new Set(errors)].slice(0, 50), value: copy };
+}
+
+module.exports = { validate, ANY_ITEM, MAX_COUNT };

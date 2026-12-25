@@ -81,6 +81,34 @@
   #toast .ok { background: var(--ok-soft); border-color: #b9d8bd; color: var(--ok); }
   #toast .err { background: var(--err-soft); border-color: #e7b4b4; color: var(--err); }
 
+  .view-switch button.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  #configs { overflow-y: auto; flex: 1; }
+  #configs h3 { margin: 10px 0 4px; }
+  #configs button { display: block; width: 100%; text-align: left; border-color: transparent; background: none; }
+  #configs button:hover { background: var(--bg); }
+  #configs button.active { background: var(--accent-soft); }
+  .badge.warn { background: var(--err-soft); border-color: #e7b4b4; color: var(--err); }
+  #configs .badge { margin-left: 6px; font-size: 11px; }
+  .errors { background: var(--err-soft); border: 1px solid #e7b4b4; color: var(--err); border-radius: 8px; padding: 8px 10px 8px 28px; margin: 0 0 14px; }
+  .cfg-wrap { max-height: 60vh; overflow: auto; }
+  .cfg-wrap td { vertical-align: top; }
+  .fields { display: flex; flex-direction: column; gap: 6px; }
+  .field { display: flex; gap: 10px; align-items: flex-start; }
+  .field > .label { flex: 0 0 170px; font-size: 12px; color: var(--muted); padding-top: 6px; overflow-wrap: anywhere; }
+  .field input[type=text] { width: 260px; max-width: 100%; }
+  details { border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; }
+  details > summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+  details[open] > summary { margin-bottom: 6px; }
+  .doc { color: var(--muted); font-size: 12px; max-width: 640px; white-space: pre-wrap; }
+  .inline { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  input.num-in { width: 92px; }
+  textarea { font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; width: 360px; max-width: 100%; }
+  textarea.json { width: 100%; min-height: 60vh; font: 12px/1.4 Consolas, monospace; }
+  dialog { border: 1px solid var(--line); border-radius: 10px; width: 460px; max-width: 94vw; background: var(--panel); color: var(--text); }
+  dialog input { width: 100%; }
+  dialog .list { height: 50vh; overflow-y: auto; margin: 8px 0; }
+  dialog .list button { display: block; width: 100%; text-align: left; border-color: transparent; }
+
   @media (max-width: 760px) {
     .layout { grid-template-columns: 1fr; }
     aside { border-right: none; border-bottom: 1px solid var(--line); max-height: 40vh; }
@@ -101,18 +129,26 @@
 
 <div id="app" class="hidden">
   <header>
-    <h1>Quản trị nhân vật</h1>
+    <h1>Quản trị</h1>
+    <nav class="view-switch inline">
+      <button id="view-roles" type="button" class="active">Nhân vật</button>
+      <button id="view-config" type="button">Cấu hình server</button>
+    </nav>
     <span class="spacer"></span>
     <button id="reload" type="button" title="Tải lại danh sách">Làm mới</button>
     <button id="logout" type="button">Thoát</button>
   </header>
-  <div class="layout">
+  <div class="layout" id="roles-layout">
     <aside>
       <input id="search" type="search" placeholder="Tìm tên, tài khoản hoặc ID…" autocomplete="off">
       <div id="count" class="muted"></div>
       <ul id="roles"></ul>
     </aside>
     <main id="main"><p class="empty">Chọn một nhân vật ở danh sách bên trái.</p></main>
+  </div>
+  <div class="layout hidden" id="config-layout">
+    <aside><div id="configs"></div></aside>
+    <main id="config-main"><p class="empty">Chọn một cấu hình ở danh sách bên trái.</p></main>
   </div>
 </div>
 
@@ -174,7 +210,7 @@ async function api(path, body) {
   let data;
   try { data = await res.json(); } catch { data = { ok: false, error: `Lỗi máy chủ (${res.status}).` }; }
   if (res.status === 401) { logout(data.error); throw Error(data.error); }
-  if (!data.ok) throw Error(data.error || `Lỗi (${res.status}).`);
+  if (!data.ok) throw Object.assign(Error(data.error || `Lỗi (${res.status}).`), { errors: data.errors });
   return data;
 }
 
@@ -731,9 +767,479 @@ async function deleteCharacter(r, confirmName) {
   } catch (e) { toast(e.message, false); }
 }
 
+// --- Cấu hình server ----------------------------------------------------------------------------
+// `cfg` is the open config. Every input writes straight into cfg.value; Kiểm tra/Lưu send it as is.
+// A number field left empty holds NaN, which invalidPath() catches before anything is sent.
+const GROUPS = { drops: 'Rơi đồ', squirrel: 'Sóc Báu', welfare: 'Phúc lợi', giftcodes: 'Giftcode', advanced: 'Nâng cao' };
+const LABELS = {
+  chance: 'Tỷ lệ quái thường', bossChance: 'Tỷ lệ boss', bossRolls: 'Số lần bốc (boss)', weight: 'Trọng số', count: 'Số lượng',
+  minLevel: 'Cấp quái từ', maxLevel: 'Cấp quái đến', bossOnly: 'Chỉ boss', maxPerKill: 'Tối đa mỗi con', protectMs: 'Bảo vệ đồ rơi (ms)',
+  despawnMs: 'Đồ biến mất sau (ms)', multiplier: 'Hệ số', category: 'Nhóm', quality: 'Màu', rare: 'Hiếm', level: 'Cấp', title: 'Tiêu đề',
+  body: 'Nội dung', copper: 'Đồng', gold: 'Vàng', items: 'Vật phẩm', expires: 'Hết hạn (YYYY-MM-DD)', maxUses: 'Số lượt tối đa',
+  everyMinutes: 'Mỗi (phút)', perDay: 'Số lần/ngày', hot: 'Nổi bật', id: 'Mã', itemId: 'Vật phẩm', name: 'Tên', sect: 'Theo phái',
+  money: 'Tiền rơi', base: 'Gốc', perLevel: 'Mỗi cấp', normal: 'Quái thường', boss: 'Boss', pools: 'Nhóm đồ', bands: 'Vùng quái',
+  bonus: 'Nhóm thưởng thêm', zones: 'Bản đồ', zoneNames: 'Tên bản đồ', cfgIds: 'Mã quái', excludeCfgIds: 'Quái không rơi đồ',
+  pickRange: 'Tầm nhặt', maxPerScene: 'Tối đa mỗi bản đồ', itemAvatar: 'Hình đồ rơi', sign: 'Điểm danh', online: 'Online',
+  active: 'Năng động', box: 'Hộp quà', newbie: 'Quà tân thủ', daily: 'Hằng ngày', tiers: 'Mốc', rewards: 'Phần thưởng',
+  reward: 'Phần thưởng', day: 'Ngày', minutes: 'Số phút', logins: 'Mốc đăng nhập', tasks: 'Nhiệm vụ', chests: 'Rương', need: 'Điểm cần',
+  score: 'Điểm', max: 'Tối đa', track: 'Loại đếm', tip: 'Gợi ý', pool: 'Danh sách giải', potion: 'Thuốc (hp/mp)', potions: 'Bậc thuốc',
+  gifts: 'Quà', boxes: 'Hộp', codes: 'Mã',
+};
+const CATEGORIES = { drug: 'Thuốc', material: 'Nguyên liệu', equip: 'Trang bị', task: 'Nhiệm vụ', other: 'Khác' };
+const BOXES = { 3100: 'Thông Lam', 3200: 'Thông Lục', 3300: 'Thông Tím', 3011: 'Hạt vàng 1', 3012: 'Hạt vàng 2', 3013: 'Hạt vàng 3', 3014: 'Hạt vàng 4', 3015: 'Hạt vàng 5' };
+const DOC_KEY = /^(source|about|note|_comment|_about|_note|typesSource)$|Note$/;
+let view = 'roles', configs = [], cfg = null, itemMap = null;
+
+const label = key => LABELS[key] || String(key);
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isItemRow = o => isObj(o) && ('itemId' in o || ('id' in o && ('count' in o || 'weight' in o)));
+const findItem = id => (itemMap ||= new Map(catalog.items.map(d => [d.id, d]))).get(id);
+const dirty = () => !!cfg && (JSON.stringify(cfg.value) !== cfg.saved || !!cfg.jsonError);
+const discardOk = () => !dirty() || confirm('Có thay đổi chưa lưu. Bỏ các thay đổi này?');
+const when = at => new Date(at).toLocaleString('vi-VN');
+
+// Chance keys the default file counts on another scale (e.g. per 10000) stay raw numbers.
+function wideKeys(v, out = new Set()) {
+  if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) {
+    if (/chance$/i.test(k) && x > 1) out.add(k);
+    wideKeys(x, out);
+  }
+  return out;
+}
+
+function invalidPath(v, at = '') {
+  if (typeof v === 'number') return Number.isFinite(v) ? null : at;
+  if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) {
+    const bad = invalidPath(x, at ? `${at}.${k}` : k);
+    if (bad !== null) return bad;
+  }
+  return null;
+}
+
+// First non-empty list stored under `key`, used as the row template when a list has been emptied.
+function findSample(key, tree) {
+  if (!tree || typeof tree !== 'object') return undefined;
+  if (Array.isArray(tree[key]) && tree[key].length) return tree[key][0];
+  for (const v of Object.values(tree)) {
+    const found = findSample(key, v);
+    if (found !== undefined) return found;
+  }
+}
+
+function sampleFor(key) {
+  return findSample(key, cfg.value) ?? findSample(key, cfg.defaults)
+    ?? (key === 'items' || key === 'rewards' ? { id: catalog.items[0].id, count: 1 } : undefined);
+}
+
+// A <details> whose open state survives redraws; the body is built only once it is opened.
+function fold(path, title, openByDefault, build) {
+  const el = h('details', {}, h('summary', { text: title }));
+  let built = false;
+  const fill = () => { if (!built && el.open) { built = true; el.append(build()); } };
+  el.open = cfg.open.get(path) ?? openByDefault;
+  el.addEventListener('toggle', () => { cfg.open.set(path, el.open); fill(); });
+  fill();
+  return el;
+}
+
+// Writes a number input into target[key]. An empty optional field removes the key.
+function numberInput(target, key, { percent, optional, onInput } = {}) {
+  const value = target[key];
+  const el = h('input', { type: 'number', class: 'num-in', step: 'any' });
+  el.value = Number.isFinite(value) ? String(percent ? +(value * 100).toFixed(8) : value) : '';
+  el.addEventListener('input', () => {
+    if (el.value === '' && optional) delete target[key];
+    else target[key] = el.value === '' ? NaN : percent ? +(Number(el.value) / 100).toPrecision(12) : Number(el.value);
+    onInput?.();
+  });
+  return el;
+}
+
+function pickItem(onPick) {
+  const search = h('input', { type: 'search', placeholder: 'Tìm tên hoặc mã vật phẩm…' });
+  const list = h('div', { class: 'list' });
+  const dialog = h('dialog', {}, search, list, h('button', { type: 'button', text: 'Đóng', onclick: () => dialog.close() }));
+  const fill = () => {
+    const q = search.value.trim().toLowerCase();
+    const hits = catalog.items.filter(d => !q || d.name.toLowerCase().includes(q) || String(d.id) === q);
+    list.replaceChildren(...hits.slice(0, 80).map(d => h('button', { type: 'button', onclick: () => { dialog.close(); onPick(d); } },
+      itemIcon(d), itemName(d), h('span', { class: 'muted', text: ` #${d.id}` }))));
+    if (hits.length > 80) list.append(h('p', { class: 'muted', text: `Còn ${hits.length - 80} vật phẩm, hãy gõ thêm để lọc.` }));
+  };
+  search.addEventListener('input', fill);
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  fill();
+  dialog.showModal();
+}
+
+// Item id + icon/name + picker. Keeps the row's `name` copy in step with the id.
+function itemInput(target, key) {
+  const info = h('span', { class: 'inline' });
+  const show = () => {
+    const d = findItem(target[key]);
+    info.replaceChildren(...(d ? [itemIcon(d), itemName(d)].filter(Boolean)
+      : [h('span', { class: 'muted', text: target[key] === -1 ? 'Đồng' : '(không có trong danh mục)' })]));
+    if (d && typeof target.name === 'string') target.name = d.name;
+  };
+  const input = numberInput(target, key, { onInput: show });
+  show();
+  const pick = () => pickItem(d => {
+    target[key] = d.id;
+    input.value = String(d.id);
+    show();
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  return h('span', { class: 'inline' }, input, info, h('button', { type: 'button', text: 'Chọn…', onclick: pick }));
+}
+
+// The editor for parent[key], whatever it holds.
+function field(parent, key, path, depth) {
+  const value = parent[key];
+  if (DOC_KEY.test(key)) return h('div', { class: 'doc', text: typeof value === 'string' ? value : JSON.stringify(value) });
+  if (key === 'sect' && isObj(value)) return h('div', { class: 'fields' }, Object.keys(value).map(party =>
+    h('span', { class: 'inline' }, h('span', { class: 'muted', text: `Phái ${party}` }), itemInput(value, party))));
+  if (key === 'count' && Array.isArray(value) && value.length === 2)
+    return h('span', { class: 'inline' }, numberInput(value, 0), '–', numberInput(value, 1));
+  if ((key === 'itemId' || (key === 'id' && isItemRow(parent))) && typeof value === 'number') return itemInput(parent, key);
+  if (typeof value === 'number') return numberInput(parent, key, { percent: /chance$/i.test(key) && !cfg.wide.has(key) });
+  if (typeof value === 'boolean') return h('input', { type: 'checkbox', checked: value, onchange: e => { parent[key] = e.target.checked; } });
+  if (typeof value === 'string') {
+    const el = value.length > 50 || key === 'body' ? h('textarea', { rows: 2 }) : h('input', { type: 'text' });
+    el.value = value;
+    el.addEventListener('input', () => { parent[key] = el.value; });
+    return el;
+  }
+  if (Array.isArray(value)) return arrayField(parent, key, path, depth);
+  if (isObj(value)) return objectFields(value, path, depth);
+  return h('span', { class: 'muted', text: '(trống)' });
+}
+
+function objectFields(obj, path, depth, skip = []) {
+  const hidden = k => skip.includes(k) || (k === 'name' && isItemRow(obj)); // the item picker shows the name
+  return h('div', { class: 'fields' }, Object.keys(obj).filter(k => !hidden(k)).map(key => {
+    const value = obj[key], at = `${path}.${key}`;
+    const percent = typeof value === 'number' && /chance$/i.test(key) && !cfg.wide.has(key);
+    const text = label(key) + (percent ? ' (%)' : '');
+    const nested = !DOC_KEY.test(key) && key !== 'sect' && key !== 'count' && value && typeof value === 'object';
+    if (nested) return fold(at, Array.isArray(value) ? `${text} (${value.length})` : text, depth < 1, () => field(obj, key, at, depth + 1));
+    return h('div', { class: 'field' }, h('span', { class: 'label', text }), field(obj, key, at, depth));
+  }));
+}
+
+function arrayField(parent, key, path, depth) {
+  const arr = parent[key], box = h('div');
+  const sample = () => arr.length ? arr[arr.length - 1] : sampleFor(key);
+  const kind = arr.length ? arr[0] : sample();
+  const plain = t => arr.every(v => typeof v === t) && (kind === undefined || typeof kind === t);
+  if (plain('number') || (plain('string') && !arr.some(v => v.includes(',') || v.length > 40))) {
+    const el = h('input', { type: 'text', placeholder: 'cách nhau bằng dấu phẩy' });
+    el.value = arr.map(v => Number.isNaN(v) ? '' : v).join(', ');
+    el.addEventListener('input', () => {
+      const parts = el.value.split(',').map(s => s.trim()).filter(Boolean);
+      const numeric = kind === undefined ? parts.every(s => Number.isFinite(Number(s))) : typeof kind === 'number';
+      parent[key] = numeric ? parts.map(Number) : parts;
+    });
+    return el;
+  }
+  const remove = i => h('button', { type: 'button', class: 'danger', text: 'Xóa', onclick: () => { arr.splice(i, 1); redraw(); } });
+  const add = () => h('button', { type: 'button', text: '+ Thêm dòng', disabled: sample() === undefined, onclick: () => { arr.push(structuredClone(sample())); redraw(); } });
+  const redraw = () => { draw(); box.dispatchEvent(new Event('change', { bubbles: true })); };
+  function draw() {
+    const rows = arr.length ? arr : [sample()].filter(v => v !== undefined);
+    if (!rows.length || !rows.every(isObj)) {
+      box.replaceChildren(h('div', { class: 'fields' }, arr.map((v, i) => h('div', { class: 'field' }, field(arr, i, `${path}.${i}`, depth + 1), remove(i)))), add());
+      return;
+    }
+    const itemRows = rows.some(isItemRow);
+    const cols = [...new Set(rows.flatMap(Object.keys))].filter(c => !(itemRows && c === 'name'));
+    const cell = (row, col, i) => {
+      if (col in row) {
+        const at = `${path}.${i}.${col}`, value = row[col];
+        if (Array.isArray(value) && col !== 'count') return fold(at, `${label(col)} (${value.length})`, value.length <= 6, () => field(row, col, at, depth + 1));
+        return field(row, col, at, depth + 1);
+      }
+      // Optional key this row does not have yet: offer a blank input of the column's type.
+      const other = rows.find(r => col in r)[col];
+      if (DOC_KEY.test(col) || col === 'id' || col === 'itemId') return h('span', { class: 'muted', text: '—' });
+      if (typeof other === 'number') return numberInput(row, col, { percent: /chance$/i.test(col) && !cfg.wide.has(col), optional: true });
+      if (typeof other === 'boolean') return h('input', { type: 'checkbox', onchange: e => { row[col] = e.target.checked; } });
+      if (typeof other === 'string') return h('input', { type: 'text', oninput: e => { if (e.target.value) row[col] = e.target.value; else delete row[col]; } });
+      return h('span', { class: 'muted', text: '—' });
+    };
+    box.replaceChildren(h('div', { class: 'cfg-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, cols.map(c => h('th', { text: (c === 'id' && itemRows ? 'Vật phẩm' : label(c)) + (/chance$/i.test(c) && !cfg.wide.has(c) ? ' (%)' : '') })), h('th'))),
+      h('tbody', {}, arr.map((row, i) => h('tr', {}, cols.map(c => h('td', {}, cell(row, c, i))), h('td', { class: 'actions' }, remove(i))))))),
+      add());
+  }
+  draw();
+  return box;
+}
+
+function dropsSummary() {
+  const pools = Array.isArray(cfg.value.pools) ? cfg.value.pools.filter(isObj) : [];
+  return h('div', { class: 'card' }, h('h2', { text: 'Tổng quan nhóm đồ' }),
+    h('div', { class: 'cfg-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, ['Nhóm', 'Tỷ lệ quái thường (%)', 'Tỷ lệ boss (%)', 'Số lần bốc (boss)', 'Số món'].map(t => h('th', { text: t })))),
+      h('tbody', {}, pools.map(p => h('tr', {},
+        h('td', { text: CATEGORIES[p.category] || String(p.category) }),
+        h('td', {}, numberInput(p, 'chance', { percent: true })),
+        h('td', {}, numberInput(p, 'bossChance', { percent: true })),
+        h('td', {}, numberInput(p, 'bossRolls')),
+        h('td', { text: String(p.items?.length || 0) })))))));
+}
+
+function simulateBox() {
+  const num = (value, max) => h('input', { type: 'number', class: 'num-in', value: String(value), min: '1', max: String(max) });
+  const level = num(30, 200), kills = num(1000, 100000);
+  const boss = h('input', { type: 'checkbox' });
+  const party = h('select', {}, [0, 1, 2, 3, 4].map(n => h('option', { value: String(n), text: n ? `Phái ${n}` : 'Bất kỳ' })));
+  const out = h('div');
+  const run = h('button', { type: 'button', class: 'primary', text: 'Mô phỏng' });
+  run.addEventListener('click', async () => {
+    run.disabled = true;
+    try {
+      const { result } = await api('config/drop-rules/simulate', { level: Number(level.value), kills: Number(kills.value), boss: boss.checked, party: Number(party.value) });
+      out.replaceChildren(
+        h('p', { text: `${result.boss ? 'Boss' : 'Quái'} cấp ${result.level} × ${fmt(result.kills)} con · vùng: ${result.band} · đồng: ${fmt(result.money)} · tổng vật phẩm: ${fmt(result.items)}` }),
+        h('div', { class: 'cfg-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, h('th', { text: 'Vật phẩm' }), h('th', { text: 'Nhóm' }), h('th', { class: 'num', text: 'Lần rơi' }), h('th', { class: 'num', text: 'Tổng số' }))),
+          h('tbody', {}, result.rows.map(row => h('tr', {},
+            h('td', {}, itemIcon(findItem(row.id)), row.name), h('td', { class: 'muted', text: CATEGORIES[row.category] || row.category || '' }),
+            h('td', { class: 'num', text: fmt(row.times) }), h('td', { class: 'num', text: fmt(row.count) })))))));
+    } catch (e) { toast(e.message, false); }
+    run.disabled = false;
+  });
+  return h('div', { class: 'card' }, h('h2', { text: 'Mô phỏng' }),
+    h('p', { class: 'muted', text: 'Mô phỏng chạy trên cấu hình ĐÃ LƯU. Thay đổi đang sửa phải bấm Lưu trước mới được tính.' }),
+    h('div', { class: 'row' }, h('span', { text: 'Cấp quái' }), level, h('span', { text: 'Số con' }), kills,
+      h('label', {}, boss, ' Boss'), h('span', { text: 'Phái' }), party, run),
+    out);
+}
+
+function squirrelEditor() {
+  const boxes = cfg.value.boxes;
+  return h('div', {},
+    h('div', { class: 'card' }, objectFields(cfg.value, '', 0, ['boxes'])),
+    Object.keys(boxes).map(id => h('div', { class: 'card' }, fold(`boxes.${id}`, `${BOXES[id] || 'Hộp'} (#${id}) · ${boxes[id].length} giải`, id === '3100', () => {
+      const rows = boxes[id], box = h('div');
+      function draw() {
+        const cells = [];
+        const chances = () => {
+          const total = rows.reduce((n, r) => n + (r.weight > 0 ? r.weight : 0), 0);
+          rows.forEach((r, i) => { cells[i].textContent = total && r.weight > 0 ? (r.weight / total * 100).toFixed(2) + '%' : '0%'; });
+        };
+        const sample = rows[rows.length - 1] ?? sampleFor(id);
+        box.replaceChildren(h('div', { class: 'cfg-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, ['Vật phẩm', 'Số lượng', 'Trọng số', 'Nổi bật', '% chọn', ''].map(t => h('th', { text: t })))),
+          h('tbody', {}, rows.map((r, i) => h('tr', {},
+            h('td', {}, itemInput(r, 'itemId')), h('td', {}, numberInput(r, 'count')), h('td', {}, numberInput(r, 'weight', { onInput: chances })),
+            h('td', {}, h('input', { type: 'checkbox', checked: r.hot === true, onchange: e => { if (e.target.checked) r.hot = true; else delete r.hot; } })),
+            cells[i] = h('td', { class: 'num' }),
+            h('td', { class: 'actions' }, h('button', { type: 'button', class: 'danger', text: 'Xóa', onclick: () => { rows.splice(i, 1); draw(); } }))))))),
+          h('button', { type: 'button', text: '+ Thêm giải', disabled: !sample, onclick: () => { rows.push(structuredClone(sample)); draw(); } }));
+        chances();
+      }
+      draw();
+      return box;
+    }))));
+}
+
+function giftcodeEditor() {
+  const codes = cfg.value.codes;
+  const known = ['copper', 'gold', 'items', 'expires', 'maxUses'];
+  const box = h('div', { class: 'card' });
+  function draw() {
+    const extra = Object.values(codes).some(d => Object.keys(d).some(k => !known.includes(k)));
+    const name = h('input', { type: 'text', placeholder: 'Mã mới (3–32 ký tự)', maxlength: '32' });
+    const addCode = () => {
+      const code = name.value.trim().toUpperCase();
+      if (!/^[A-Z0-9_-]{3,32}$/.test(code)) return toast('Mã gồm 3–32 ký tự chữ, số, - hoặc _.', false);
+      if (Object.keys(codes).some(k => k.toUpperCase() === code)) return toast('Mã này đã có.', false);
+      codes[code] = { copper: 0, gold: 0, items: [] };
+      draw();
+    };
+    box.replaceChildren(h('h2', { text: `Giftcode (${Object.keys(codes).length})` }),
+      h('div', { class: 'cfg-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, ['Mã', 'Đồng', 'Vàng', 'Vật phẩm', 'Hết hạn', 'Số lượt tối đa', 'Đã dùng', ...(extra ? ['Khác'] : []), ''].map(t => h('th', { text: t })))),
+        h('tbody', {}, Object.entries(codes).map(([code, def]) => {
+          const expires = h('input', { type: !def.expires || /^\d{4}-\d{2}-\d{2}$/.test(def.expires) ? 'date' : 'text' });
+          expires.value = def.expires || '';
+          expires.addEventListener('input', () => { if (expires.value) def.expires = expires.value; else delete def.expires; });
+          return h('tr', {},
+            h('td', {}, h('b', { text: code })),
+            h('td', {}, numberInput(def, 'copper', { optional: true })),
+            h('td', {}, numberInput(def, 'gold', { optional: true })),
+            h('td', {}, Array.isArray(def.items)
+              ? fold(`codes.${code}.items`, `Vật phẩm (${def.items.length})`, def.items.length <= 4, () => arrayField(def, 'items', `codes.${code}.items`, 2))
+              : h('button', { type: 'button', text: '+ Thêm vật phẩm', onclick: () => { def.items = [structuredClone(sampleFor('items'))]; draw(); } })),
+            h('td', {}, expires),
+            h('td', {}, numberInput(def, 'maxUses', { optional: true })),
+            h('td', { class: 'num', text: fmt(cfg.usage?.[code.toUpperCase()] ?? cfg.usage?.[code]) }),
+            extra ? h('td', {}, objectFields(def, `codes.${code}`, 2, known)) : null,
+            h('td', { class: 'actions' }, h('button', { type: 'button', class: 'danger', text: 'Xóa mã', onclick: () => { if (confirm(`Xóa giftcode ${code}?`)) { delete codes[code]; draw(); } } })));
+        })))),
+      h('div', { class: 'row' }, name, h('button', { type: 'button', text: '+ Thêm mã', onclick: addCode })));
+  }
+  draw();
+  return h('div', {}, h('div', { class: 'card' }, objectFields(cfg.value, '', 0, ['codes'])), box);
+}
+
+function jsonEditor() {
+  const area = h('textarea', { class: 'json', spellcheck: 'false' });
+  const problem = h('p', { class: 'errors hidden' });
+  area.value = cfg.jsonText ?? JSON.stringify(cfg.value, null, 2);
+  const parse = () => {
+    cfg.jsonText = area.value;
+    try {
+      const value = JSON.parse(area.value);
+      if (!value || typeof value !== 'object') throw Error('Cấu hình phải là một đối tượng hoặc danh sách.');
+      cfg.value = value; cfg.jsonError = '';
+    } catch (e) { cfg.jsonError = `JSON lỗi: ${e.message}`; }
+    problem.textContent = cfg.jsonError;
+    problem.classList.toggle('hidden', !cfg.jsonError);
+  };
+  area.addEventListener('input', parse);
+  if (cfg.jsonError) parse();
+  return h('div', {}, problem, area);
+}
+
+function structuredEditor() {
+  const v = cfg.value;
+  if (cfg.info.name === 'squirrel' && isObj(v.boxes)) return squirrelEditor();
+  if (cfg.info.name === 'giftcodes' && isObj(v.codes) && Object.values(v.codes).every(isObj)) return giftcodeEditor();
+  const generic = h('div', { class: 'card' });
+  const drawGeneric = () => generic.replaceChildren(Array.isArray(v) ? arrayField({ items: v }, 'items', 'items', 0) : objectFields(v, '', 0));
+  drawGeneric();
+  if (cfg.info.name !== 'drop-rules') return generic;
+  // The summary and the full tree edit the same value, so each redraws the other after a change.
+  const summary = h('div');
+  const drawSummary = () => summary.replaceChildren(dropsSummary());
+  drawSummary();
+  summary.addEventListener('change', drawGeneric);
+  generic.addEventListener('change', drawSummary);
+  return h('div', {}, summary, simulateBox(), generic);
+}
+
+function renderConfig() {
+  const { info } = cfg;
+  let editor;
+  try { editor = cfg.json ? jsonEditor() : structuredEditor(); }
+  catch (e) { editor = h('p', { class: 'errors', text: `Không hiển thị được dạng biểu mẫu (${e.message}). Hãy bật "Sửa dạng JSON".` }); }
+  const toggle = h('input', { type: 'checkbox', checked: cfg.json, onchange: e => {
+    if (cfg.jsonError || (e.target.checked && invalidPath(cfg.value) !== null)) {
+      e.target.checked = cfg.json;
+      return toast(cfg.jsonError || `Ô số còn bỏ trống: ${invalidPath(cfg.value)}`, false);
+    }
+    cfg.json = e.target.checked; cfg.jsonText = undefined; renderConfig();
+  } });
+  $('config-main').replaceChildren(...[
+    h('div', { class: 'title-row' }, h('h2', { text: info.title }),
+      info.overridden ? h('span', { class: 'badge on', text: 'Đã sửa' }) : null,
+      !info.live ? h('span', { class: 'badge warn', text: 'Cần khởi động lại' }) : null,
+      info.last ? h('span', { class: 'muted', text: `Lần cuối: ${info.last.action === 'reset' ? 'về mặc định' : 'lưu'} bởi ${info.last.who}, ${when(info.last.at)}` }) : null),
+    h('div', { class: 'row', style: 'margin-bottom:14px' },
+      h('button', { type: 'button', text: 'Kiểm tra', onclick: () => sendConfig('check') }),
+      h('button', { type: 'button', class: 'primary', text: 'Lưu', onclick: () => sendConfig('save') }),
+      h('button', { type: 'button', class: 'danger', text: 'Về mặc định', onclick: () => sendConfig('reset') }),
+      h('button', { type: 'button', text: `Lịch sử (${cfg.history.length})`, onclick: () => { cfg.showHistory = !cfg.showHistory; renderConfig(); } }),
+      h('label', {}, toggle, ' Sửa dạng JSON')),
+    cfg.showHistory ? h('div', { class: 'card' }, h('h2', { text: 'Các bản đã lưu' }),
+      cfg.history.length
+        ? h('div', { class: 'row' }, cfg.history.map(at => h('button', { type: 'button', text: when(at), onclick: () => loadVersion(at) })))
+        : h('p', { class: 'muted', text: 'Chưa có bản lưu nào.' })) : null,
+    cfg.banner ? h('div', { class: 'note', text: cfg.banner }) : null,
+    cfg.errors.length ? h('ul', { class: 'errors' }, cfg.errors.map(t => h('li', { text: t }))) : null,
+    editor,
+  ].filter(Boolean));
+}
+
+async function sendConfig(mode) {
+  const state = cfg, { name, title } = state.info;
+  if (state.busy) return;
+  if (mode === 'reset') {
+    if (!confirm(`Trả "${title}" về mặc định?`)) return;
+  } else {
+    const bad = invalidPath(state.value);
+    if (state.jsonError || bad !== null) return toast(state.jsonError || `Ô số còn bỏ trống: ${bad}`, false);
+  }
+  state.busy = true;
+  state.errors = [];
+  try {
+    const path = `config/${name}` + (mode === 'save' ? '' : '/' + mode);
+    const data = await api(path, mode === 'reset' ? {} : { value: state.value });
+    toast(data.message);
+    if (mode !== 'check') {
+      Object.assign(state, { info: data.config, value: data.value, saved: JSON.stringify(data.value), history: data.history, banner: '', jsonText: undefined, jsonError: '' });
+      loadConfigs();
+    }
+  } catch (e) {
+    state.errors = e.errors || [e.message];
+    toast(mode === 'check' && e.errors ? `Có ${e.errors.length} lỗi.` : e.message, false);
+  }
+  state.busy = false;
+  if (cfg === state) renderConfig();
+}
+
+async function loadVersion(at) {
+  const state = cfg;
+  if (!discardOk()) return;
+  try {
+    const { value } = await api(`config/${state.info.name}/history/${at}`);
+    Object.assign(state, { value, errors: [], jsonText: undefined, jsonError: '', showHistory: false,
+      banner: `Đang xem bản lưu lúc ${when(at)}. Xem lại rồi bấm Lưu để khôi phục; chưa lưu thì server vẫn dùng cấu hình hiện tại.` });
+    if (cfg === state) renderConfig();
+  } catch (e) { toast(e.message, false); }
+}
+
+function renderConfigList() {
+  $('configs').replaceChildren(...Object.entries(GROUPS).flatMap(([group, title]) => {
+    const rows = configs.filter(c => c.group === group);
+    return rows.length ? [h('h3', { text: title }), ...rows.map(c => h('button', {
+      type: 'button', class: cfg?.info.name === c.name ? 'active' : '', onclick: () => openConfig(c.name),
+    }, c.title, c.overridden ? h('span', { class: 'badge on', text: 'Đã sửa' }) : null,
+    !c.live ? h('span', { class: 'badge warn', text: 'Cần khởi động lại' }) : null))] : [];
+  }));
+}
+
+async function loadConfigs() {
+  try { configs = (await api('config')).configs; renderConfigList(); }
+  catch (e) { toast(e.message, false); }
+}
+
+let openSeq = 0;
+async function openConfig(name) {
+  if (!discardOk()) return;
+  const seq = ++openSeq;
+  try {
+    const data = await api('config/' + name);
+    if (seq !== openSeq) return;
+    cfg = { info: data.config, value: data.value, saved: JSON.stringify(data.value), defaults: data.defaults,
+      history: data.history, usage: data.usage, wide: wideKeys(data.defaults), open: new Map(), errors: [], json: false };
+    renderConfig();
+    renderConfigList();
+  } catch (e) { toast(e.message, false); }
+}
+
+function showView(next) {
+  view = next;
+  for (const v of ['roles', 'config']) {
+    $(`${v}-layout`).classList.toggle('hidden', v !== next);
+    $(`view-${v}`).classList.toggle('active', v === next);
+  }
+  if (next === 'config') loadConfigs();
+}
+
+$('view-roles').addEventListener('click', () => showView('roles'));
+$('view-config').addEventListener('click', () => showView('config'));
+window.addEventListener('beforeunload', e => { if (dirty()) e.preventDefault(); });
+
 $('login-form').addEventListener('submit', e => { e.preventDefault(); token = $('token').value.trim(); start(); });
 $('logout').addEventListener('click', () => logout());
-$('reload').addEventListener('click', () => { loadRoles().catch(e => toast(e.message, false)); if (current) openRole(current.id); });
+$('reload').addEventListener('click', () => {
+  if (view === 'config') { loadConfigs(); if (cfg) openConfig(cfg.info.name); return; }
+  loadRoles().catch(e => toast(e.message, false)); if (current) openRole(current.id);
+});
 $('search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => loadRoles().catch(e => toast(e.message, false)), 250); });
 start();
 </script>
