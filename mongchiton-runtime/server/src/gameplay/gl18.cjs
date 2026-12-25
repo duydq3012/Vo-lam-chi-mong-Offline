@@ -24,6 +24,7 @@ const {
   STATUS,
   MIX_SLOTS,
 } = require("./kungfu-common.cjs");
+const ledger = require("../monitoring/economy.cjs");
 const props = data.props || {};
 const special = data.special || {};
 const local = rules.gl18;
@@ -177,6 +178,7 @@ module.exports = function createGl18({
     const error = take(r, [[want.item, want.itemCount | 0]]); // notice-table [68], kungfu-common.cjs
     if (error) return refuse(ws, error);
     r.copper -= copper;
+    ledger.sink(r, "upgrade", copper);
     // Same reading as dugu.cjs: per-ten-thousand rate plus the blessing, a full bar guarantees it,
     // the cost is spent either way. The per-failure step is local (kungfu-rules.json).
     const max = want.luckyMax | 0;

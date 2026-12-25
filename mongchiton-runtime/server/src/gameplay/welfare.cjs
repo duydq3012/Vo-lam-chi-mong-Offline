@@ -34,6 +34,10 @@ const S = { Sign: 550, Online: 551, Box: 552, Active: 553, Benefit: 554, Code: 5
 const HINT = { sign: 0x1, active: 0x2, login: 0x4, pending: 0x8, box: 0x10 };
 // The shared objects that admin edits replace in place (server/src/config/store.cjs).
 const settings = require('../config/store.cjs');
+const equipQuality = require('./equip-quality.cjs');
+const ledger = require('../monitoring/economy.cjs');
+const { isBrokenGear } = require('./item-rules.cjs');
+const economyRules = require('../../data/economy.json');   // LOCAL: giftcodeMinLevel, read at call time
 
 function monthKey(t) { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}`; }
 function dayKey(t) { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
@@ -196,6 +200,8 @@ module.exports = function welfare({ send, save, grant, onChange = () => {}, item
   function codeRedeem(ws, raw, eventId) {
     const r = ws.role, w = init(r), code = String(raw || '').trim().toUpperCase();
     if (!code) { notice(ws, 'Hãy nhập mã thẻ quà tặng.'); return; }
+    const minLevel = economyRules.giftcodeMinLevel || 0;
+    if ((r.level || 1) < minLevel) { notice(ws, `Cần đạt cấp ${minLevel} để nhập mã quà tặng.`); return; }
     const def = codeMap.get(code);
     if (!def) { notice(ws, 'Mã quà tặng không tồn tại hoặc đã hết hạn.'); return; }
     // Optional limits set in the admin panel: expires (YYYY-MM-DD, last valid day, server-local) and
@@ -204,17 +210,19 @@ module.exports = function welfare({ send, save, grant, onChange = () => {}, item
     if (redeemed(r, code)) { notice(ws, 'Mã quà tặng này tài khoản của bạn đã nhận rồi.'); return; }
     if (def.maxUses && usedBy(code) >= def.maxUses) { notice(ws, 'Mã quà tặng đã hết lượt sử dụng.'); return; }
     const copper = def.copper || 0, gold = def.gold || 0, items = def.items || [];
+    if (items.some(it => isBrokenGear(defs.get(it.id)))) { notice(ws, 'Mã quà tặng có vật phẩm bị lỗi, vui lòng báo quản trị viên.'); return; }
     if (copper && !Number.isSafeInteger((r.copper || 0) + copper)) { notice(ws, 'Vượt giới hạn tiền đồng.'); return; }
-    if (gold && !Number.isSafeInteger((r.wallet?.gold || 0) + gold)) { notice(ws, 'Vượt giới hạn tpoint.'); return; }
+    // LOCAL: giftcode tpoint is paid as bound tpoint (wallet.locked), which trade and stalls cannot move.
+    if (gold && !Number.isSafeInteger((r.wallet?.locked || 0) + gold)) { notice(ws, 'Vượt giới hạn tpoint.'); return; }
     // Stage items so a full bag refuses atomically.
     const staged = JSON.parse(JSON.stringify(r));
-    for (const it of items) if (!grant(staged, it.id, it.count)) { notice(ws, 'Túi đồ đã đầy, hãy dọn bớt rồi nhập lại mã.'); return; }
+    for (const it of items) if (!grant(staged, it.id, it.count, true)) { notice(ws, 'Túi đồ đã đầy, hãy dọn bớt rồi nhập lại mã.'); return; }
     if (staged.inventory) r.inventory = staged.inventory;
-    if (copper) r.copper = (r.copper || 0) + copper;
-    if (gold) { r.wallet ||= { gold: 0, locked: 0 }; r.wallet.gold = (r.wallet.gold || 0) + gold; }
+    if (copper) { r.copper = (r.copper || 0) + copper; ledger.source(r, 'gift', copper); }
+    if (gold) { r.wallet ||= { gold: 0, locked: 0 }; r.wallet.locked = (r.wallet.locked || 0) + gold; }
     w.codes[code] = now(); save(); onChange(ws);
     // S.Code shows what was granted; S.CodeDone clears the client's code input.
-    send(ws, S.Code, wr => { wr.i32(copper).i32(0).i32(gold).u8(items.length); for (const it of items) reward(wr, it); });
+    send(ws, S.Code, wr => { wr.i32(copper).i32(gold).i32(0).u8(items.length); for (const it of items) reward(wr, it); });
     send(ws, S.CodeDone, () => {});
     notice(ws, `Nhập mã "${code}" thành công!`);
     void eventId;
@@ -273,7 +281,8 @@ module.exports = function welfare({ send, save, grant, onChange = () => {}, item
     const total = boxCfg.pool.reduce((n, x) => n + x.weight, 0);
     let roll = random() * total;
     const row = boxCfg.pool.find(x => (roll -= x.weight) < 0) || boxCfg.pool[0];
-    if (!row.potion) return { id: row.id, count: row.count };
+    // A box prize is a random drop, so equipment from it rolls a colour (equip-quality.cjs).
+    if (!row.potion) return { id: row.id, count: row.count, mint: d => equipQuality.roll(d, { random })?.state };
     const tiers = boxCfg.potions[row.potion].filter(([lv]) => lv <= (r.level || 1));
     return { id: tiers.at(-1)[1], count: row.count };
   }
@@ -333,9 +342,10 @@ module.exports = function welfare({ send, save, grant, onChange = () => {}, item
   }
   function sendHint(ws) { send(ws, S.Hint, w => w.u8(hintFlags(ws))); }
 
+  // LOCAL: every welfare reward is bound.
   function grantAll(ws, rewards) {
     const r = ws.role, staged = JSON.parse(JSON.stringify(r));
-    for (const rw of rewards) if (!grant(staged, rw.id, rw.count)) return false;
+    for (const rw of rewards) if (!grant(staged, rw.id, rw.count, true, rw.mint)) return false;
     if (staged.inventory) r.inventory = staged.inventory;
     return true;
   }

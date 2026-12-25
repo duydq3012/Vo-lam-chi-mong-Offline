@@ -10,7 +10,10 @@
 //   owning module reads (see RANGE_COUNT) and at most MAX_COUNT;
 // - minLevel ≤ maxLevel.
 // Per-config rules sit in SPECIFIC.
+const { isBrokenGear } = require('../gameplay/item-rules.cjs');
 const MONEY = -1;
+// Configs that hand items to players: equipment with broken stats is refused in them.
+const REWARD_CONFIGS = new Set(['giftcodes', 'welfare', 'squirrel', 'yuanpan']);
 // Sóc Báu writes a prize count as i16 (squirrel.cjs writeAward); LOCAL: the same ceiling applies to
 // every reward row, far above anything a reward needs.
 const MAX_COUNT = 32767;
@@ -71,9 +74,12 @@ function walk(value, at, ctx, errors) {
     const id = value[idKey];
     if (!Number.isInteger(id) || (id !== MONEY && !ctx.items.has(id) && !ctx.extraIds.has(id))) errors.push(`${where}: vật phẩm ${JSON.stringify(id)} không có trong danh mục.`);
     else if (typeof value.name === 'string' && typeof ctx.items.get(id)?.name === 'string') value.name = ctx.items.get(id).name;
+    if (ctx.noBroken && isBrokenGear(ctx.items.get(id))) errors.push(`${where}: trang bị ${id} bị lỗi chỉ số quá lớn, không được phát.`);
   }
-  if (isObj(value.sect)) for (const [party, id] of Object.entries(value.sect))
+  if (isObj(value.sect)) for (const [party, id] of Object.entries(value.sect)) {
     if (!ctx.items.has(id) && !ctx.extraIds.has(id)) errors.push(`${where}.sect[${party}]: vật phẩm ${JSON.stringify(id)} không có trong danh mục.`);
+    else if (ctx.noBroken && isBrokenGear(ctx.items.get(id))) errors.push(`${where}.sect[${party}]: trang bị ${id} bị lỗi chỉ số quá lớn, không được phát.`);
+  }
   for (const [k, v] of Object.entries(value)) {
     const p = `${at ? at + '.' : ''}${k}`;
     if (/chance$/i.test(k) && !ctx.wideChance.has(k) && v !== undefined && !(num(v) && v >= 0 && v <= 1)) errors.push(`${p}: tỷ lệ phải từ 0 đến 1 (0–100%).`);
@@ -116,6 +122,64 @@ const SPECIFIC = {
       pools(b.pools, `bands[${i}].pools`);
     });
     pools(v.boss?.bonus, 'boss.bonus');
+  },
+  'equip-quality'(v, errors) {
+    const colours = ['white', 'blue', 'green', 'purple'];
+    for (const tier of ['normal', 'boss']) {
+      const t = v[tier];
+      if (!isObj(t) || !colours.every(c => num(t[c]) && t[c] >= 0)) errors.push(`${tier}: mỗi màu (white, blue, green, purple) cần một trọng số ≥ 0.`);
+      else if (!colours.some(c => t[c] > 0)) errors.push(`${tier}: cần ít nhất một màu có trọng số > 0.`);
+    }
+    // One line per attribute type, and there are seven types.
+    for (const c of colours) if (!(Number.isInteger(v.lines?.[c]) && v.lines[c] >= 0 && v.lines[c] <= 7)) errors.push(`lines.${c}: số nguyên từ 0 đến 7.`);
+  },
+  leveling(v, errors) {
+    if (v.maxLevel !== 200) errors.push('maxLevel: cấp tối đa cố định là 200 (client không hiển thị quá cấp này).');
+    const p = v.pace, range = (k, lo, hi, int) => {
+      const x = p?.[k];
+      if (!(num(x) && x >= lo && x <= hi && (!int || Number.isInteger(x)))) errors.push(`pace.${k}: ${int ? 'số nguyên' : 'số'} từ ${lo} đến ${hi}.`);
+    };
+    if (!isObj(p)) errors.push('pace: cần bảng nhịp lên cấp.');
+    else {
+      range('targetLevel', 2, 200, true); range('days', 0.1, 3650); range('hoursPerDay', 0.1, 24);
+      range('shape', 1, 4); range('killsPerHour', 1, 10000); range('monsterShare', 0.05, 1);
+    }
+    if (!(num(v.questCapMinutes) && v.questCapMinutes >= 0 && v.questCapMinutes <= 600)) errors.push('questCapMinutes: số phút từ 0 đến 600.');
+    if (!(num(v.pillCapMinutes) && v.pillCapMinutes >= 0 && v.pillCapMinutes <= 6000)) errors.push('pillCapMinutes: số phút từ 0 đến 6000.');
+    const sources = ['monster', 'quest', 'activity', 'afk', 'feast', 'mentor', 'pill', 'other'];
+    if (!isObj(v.sourceMultiplier)) errors.push('sourceMultiplier: cần bảng hệ số theo nguồn.');
+    else for (const k of sources) if (!(num(v.sourceMultiplier[k]) && v.sourceMultiplier[k] >= 0 && v.sourceMultiplier[k] <= 100)) errors.push(`sourceMultiplier.${k}: số từ 0 đến 100.`);
+  },  economy(v, errors, ctx) {
+    if (!isObj(v.salePriceOverrides)) errors.push('salePriceOverrides: phải là bảng { mã vật phẩm: giá }.');
+    else for (const [id, price] of Object.entries(v.salePriceOverrides)) {
+      if (!/^\d+$/.test(id) || !ctx.items.has(Number(id))) errors.push(`salePriceOverrides.${id}: vật phẩm không có trong danh mục.`);
+      if (!(Number.isInteger(price) && price >= 0 && price <= I32_MAX)) errors.push(`salePriceOverrides.${id}: giá là số nguyên từ 0 đến ${I32_MAX}.`);
+    }
+    if (!(Number.isInteger(v.giftcodeMinLevel) && v.giftcodeMinLevel >= 0 && v.giftcodeMinLevel <= 200)) errors.push('giftcodeMinLevel: cấp từ 0 đến 200 (0 = không giới hạn).');
+    if (!(Number.isInteger(v.maxItemStat) && v.maxItemStat >= 1)) errors.push('maxItemStat: số nguyên từ 1.');
+    for (const k of ['stallTax', 'tradeTax']) if (!(num(v[k]) && v[k] >= 0 && v[k] <= 1)) errors.push(`${k}: thuế phải từ 0 đến 1 (0.05 = 5%).`);
+    for (const k of ['hourlyGainCopper', 'transferCopper']) if (!(Number.isInteger(v.alerts?.[k]) && v.alerts[k] >= 0)) errors.push(`alerts.${k}: số nguyên ≥ 0 (0 = tắt).`);
+    const list = v.botAccountPrefixes;
+    if (!Array.isArray(list) || !list.every(p => typeof p === 'string' && /^[a-z0-9_]{1,20}$/.test(p))) errors.push('botAccountPrefixes: mỗi tiền tố gồm 1–20 ký tự a-z, 0-9, _.');
+  },
+  'bot-market'(v, errors, ctx) {
+    const whole = (n, min, max) => Number.isInteger(n) && n >= min && n <= max;
+    if (!whole(v.maxListingsPerBot, 0, MAX_COUNT)) errors.push('maxListingsPerBot: số nguyên ≥ 0.');
+    if (!Array.isArray(v.items)) { errors.push('items: phải là danh sách.'); return; }
+    const seen = new Set();
+    v.items.forEach((row, i) => {
+      const at = `items[${i}]`;
+      if (!isObj(row)) { errors.push(`${at}: nội dung không hợp lệ.`); return; }
+      // Bots sell for copper only, so there is no field for any other price.
+      for (const k of Object.keys(row)) if (!['id', 'target', 'price', 'maxPerBot'].includes(k)) errors.push(`${at}.${k}: không có mục này.`);
+      if (!Number.isInteger(row.id) || !ctx.items.has(row.id)) errors.push(`${at}.id: vật phẩm ${JSON.stringify(row.id)} không có trong danh mục.`);
+      else if (seen.has(row.id)) errors.push(`${at}.id: vật phẩm ${row.id} bị trùng.`);
+      seen.add(row.id);
+      if (row.maxPerBot === undefined) row.maxPerBot = 2;
+      if (!whole(row.target, 0, MAX_COUNT)) errors.push(`${at}.target: số nguyên ≥ 0.`);
+      if (!whole(row.maxPerBot, 0, MAX_COUNT)) errors.push(`${at}.maxPerBot: số nguyên ≥ 0.`);
+      if (!whole(row.price, 1, I32_MAX)) errors.push(`${at}.price: giá mỗi cái là số nguyên từ 1 đồng.`);
+    });
   },
   squirrel(v, errors, ctx) {
     for (const [box, rows] of Object.entries(v.boxes || {})) {
@@ -165,7 +229,7 @@ const ANY_ITEM = { has: () => true, get: () => undefined };
 function validate(name, value, defaults, base) {
   const errors = [];
   const known = scan(defaults, { ids: new Set(), wide: new Set() });
-  const ctx = { ...base, extraIds: known.ids, wideChance: known.wide, rangeCount: RANGE_COUNT.has(name), maps: MAP_PATHS[name] || new Set() };
+  const ctx = { ...base, extraIds: known.ids, wideChance: known.wide, rangeCount: RANGE_COUNT.has(name), maps: MAP_PATHS[name] || new Set(), noBroken: REWARD_CONFIGS.has(name) };
   if (Array.isArray(defaults) !== Array.isArray(value) || typeof value !== 'object' || value === null) return { errors: ['Dữ liệu phải cùng kiểu với bản mặc định.'], value };
   const copy = structuredClone(value);
   if (isObj(defaults)) for (const k of Object.keys(defaults)) if (!(k in copy)) errors.push(`Thiếu mục "${k}".`);

@@ -57,7 +57,7 @@ test('a full trade swaps items and money in one step and saves once', () => {
   assert.deepEqual(bag(a.role), [[POTION, 30]]);
   assert.deepEqual(bag(b.role), [[SWORD, 1]]);
   assert.equal(b.role.inventory.slots[0].dur, 7, 'the instance keeps its own state');
-  assert.equal(a.role.copper, 700); assert.equal(b.role.copper, 1300);
+  assert.equal(a.role.copper, 700); assert.equal(b.role.copper, 1285, '300 minus the 5% trade tax');
   assert.equal(a.role.wallet.gold, 120); assert.equal(b.role.wallet.gold, 80);
   const got = h.last(877, a).b;
   assert.equal(got[0], 1); assert.equal(got.readDoubleBE(1), 0); assert.equal(got.readInt32BE(9), 20);

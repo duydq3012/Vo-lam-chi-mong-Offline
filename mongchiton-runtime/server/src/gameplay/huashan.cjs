@@ -7,6 +7,7 @@
 // cross-server bag; this module never touches that range.
 const data = require('../../data/huashan.json');
 const {reward} = require('./progression.cjs');
+const ledger = require('../monitoring/economy.cjs');
 const C = {lines:2600,ask:2601,enter:2602,pull:2603,cannonInfo:2604,cannonBuy:2605,cannonFire:2606,
            rank:2607,myRank:2608,honor:2609,leave:2610};
 const S = {lines:2620,confirm:2621,hud:2622,guilds:2623,state:2624,lock:2625,cannonInfo:2626,
@@ -59,7 +60,7 @@ module.exports = ({send,clients,roles,save,world,transfer=()=>false,guildOf,earn
   // ("#竞技收益已全部进入跨服包裹，返回原服后可领"); arena.cjs's C909 is what pays it out. Without that dep
   // the EXP is credited straight to the character and the danh vọng is parked on the role.
   const pay = earn || ((r,gain) => {
-    if (gain.exp > 0) reward(r,gain.exp,0);
+    if (gain.exp > 0) reward(r,gain.exp,0,'afk');
     if (gain.prestige > 0) st(r).prestige += gain.prestige;
   });
   const hpMax = maxHp || (ws => 1000+(level(ws.role)-1)*40);
@@ -313,6 +314,7 @@ module.exports = ({send,clients,roles,save,world,transfer=()=>false,guildOf,earn
     const cost = c.price*count;
     if ((ws.role.copper||0) < cost) {notice(ws,`Không đủ đồng: cần ${cost}.`);return;}
     ws.role.copper -= cost;
+    ledger.sink(ws.role, 'activity', cost);
     a.ammo[c.ammo] = have+count;
     save();
     send(ws,S.cannonBuy,w=>w);

@@ -548,6 +548,8 @@ test('admin HTTP: auth, loopback only, edits persist, online player refreshed or
     packets.length = 0;
     const level = await admin(`roles/${role.id}/basic`, { level: 42, copper: 5000 });
     assert.equal(level.status, 200, level.body.error);
+    const today = (await admin('economy')).body.days[0];
+    assert.ok((today.created.admin || today.destroyed.admin) > 0, 'an admin money edit is in the ledger');
     await until(() => packets.some(p => p.readInt32BE(2) === 113 && p.readUInt16BE(6) === 42));
     assert.equal((await admin(`roles/${role.id}/item-add`, { itemId: 900001, count: 7 })).status, 200);
     await until(() => packets.some(p => p.readInt32BE(2) === 241));

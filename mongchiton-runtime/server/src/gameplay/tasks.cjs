@@ -66,6 +66,7 @@
 //                or with the optional [server] "reach": {"sceneId", "x", "y", "radius"} (tiles) when the
 //                player stands there.
 const fs=require('fs'),path=require('path');
+const events=require('../monitoring/event-log.cjs');
 const catalogFile=path.join(__dirname,'../../data/tasks.json');
 // NEAR matches the client's NPC dialog range (main.js mX = 9, Chebyshev): the dialog stays open up
 // to 9 tiles, so accept/talk/hand-in from it must be accepted that far too.
@@ -75,7 +76,7 @@ function init(r){return r.tasks ||= {active:{},completed:{}};}
 function writeNpc(w,n={}){w.i32(n.id||0).str(n.name||'').i32(n.sceneId||0).str(n.sceneName||'').i16(n.x||0).i16(n.y||0);}
 function writeInfo(w,d){
  w.i32(d.id).u8(d.type).str(d.name).u16(d.level).u16(d.upLevel||0).u16(d.endLevel||0).u8(d.canAbandon?1:0).i32(d.premise||0);
- writeNpc(w,d.acceptNpc);writeNpc(w,d.endNpc);w.f64(d.exp||0).f64(d.copper||0).u8(d.rewards.length);
+ writeNpc(w,d.acceptNpc);writeNpc(w,d.endNpc);w.f64(progression.questExp(d.exp,d.level)).f64(d.copper||0).u8(d.rewards.length);
  for(const v of d.rewards)w.i32(v.id).i32(v.count).u8(v.party||0).str(v.name||'').i32(v.icon||0);
  w.u8(d.objectives.length);for(const v of d.objectives)w.u8(v.kind).i32(v.id).i32(v.need).str(v.name||'').i32(v.sceneId||0).str(v.sceneName||'').i16(v.x||0).i16(v.y||0);
  for(const key of ['publishDes','unEndDes','endDes','targetDes'])w.str(d[key]||'');
@@ -154,6 +155,8 @@ function bossDrops(defs){
   return objectives.every((v,i)=>v===d.objectives[i])?d:{...d,objectives};
  });
 }
+// Quest EXP is capped by the LOCAL leveling pace (progression.questExp); the panel shows the capped value.
+const progression=require('./progression.cjs');
 module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inventory,definitions,questDrops=[],spots=()=>[],now=Date.now,random=Math.random}){
  const defs=bossDrops(aimAtSpawns(validate(definitions||loadCatalog()),spots)),dropped=new Set(defs.filter(placeholder).map(d=>d.id));
  const byId=new Map(defs.map(d=>[d.id,d]));
@@ -193,6 +196,7 @@ module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inve
   if(v.kind===3){for(const c of v.drop?.monsters||[])out.add(c);for(const q of questDrops)if(q.item===v.id&&q.sceneId===r.scene)out.add(q.cfgId);}
  }return out;}
  function update(ws,d,state){const c=state===0||state>2?d.objectives.map(()=>0):counts(ws.role,d);send(ws,322,w=>{w.i32(d.id).u8(state).u8(c.length);for(const n of c)w.i32(n);});}
+ function progressed(ws,d){if(events.enabled)events.emit('quest_progress',ws,{quest:d.id,questName:d.name,counts:counts(ws.role,d),need:d.objectives.map(v=>v.need)});}
  function info(ws,d){send(ws,321,w=>writeInfo(w,d));}
  function marks(ws){const r=ws.role,s=init(r),m=new Map();for(const d of defs){if(s.active[d.id]&&ready(r,d))m.set(d.endNpc.id,2);else if(available(r,d)&&m.get(d.acceptNpc.id)!==2)m.set(d.acceptNpc.id,1);}send(ws,323,w=>{w.u16(m.size);for(const [id,mark]of m)w.i32(id).u8(mark);});}
  // Sends every active or acceptable quest, and removes from the client what is neither any more
@@ -231,7 +235,9 @@ module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inve
   for(const v of d.rewards){if(v.party&&v.party!==r.party)continue;if(!inventory.grant(staged,v.id,v.count))return 'Túi đồ đã đầy hoặc thiếu định nghĩa vật phẩm thưởng.';}
   if(!Number.isSafeInteger((r.copper||0)+(d.copper||0)))return 'Vượt giới hạn tiền đồng.';
   if(staged.inventory)r.inventory=staged.inventory;
-  reward(r,d.exp||0,d.copper||0);s.completed[d.id]=now();delete s.active[d.id];
+  reward(r,progression.questExp(d.exp,d.level),d.copper||0,'quest');s.completed[d.id]=now();delete s.active[d.id];
+  events.emit('quest_complete',ws,{quest:d.id,questName:d.name,exp:d.exp||0,copper:d.copper||0});
+  for(const v of d.rewards)if(!v.party||v.party===r.party)events.emit('item',ws,{action:'grant',item:v.id,count:v.count,source:'quest',quest:d.id});
   update(ws,d,3);if(d.rewards.length||d.objectives.some(v=>v.kind===3))inventory.snapshot(ws);onChange(ws);onComplete(ws,d);
   return null;
  }
@@ -271,12 +277,15 @@ module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inve
    if(npc!==d.acceptNpc.id||!near(r,npc)||!available(r,d))return fail('Chưa đủ điều kiện nhận nhiệm vụ.');
    if(Object.keys(s.active).length>=MAX_ACTIVE)return fail(`Chỉ có thể nhận ${MAX_ACTIVE} nhiệm vụ cùng lúc.`);
    s.active[tid]={counts:d.objectives.map(()=>0)};ws.taskShown?.add(tid);update(ws,d,stateOf(r,d));
+   events.emit('quest_accept',ws,{quest:tid,questName:d.name});
   }else if(id===305){
    if(!s.active[tid]||!d.canAbandon)return fail('Không thể bỏ nhiệm vụ này.');
    delete s.active[tid];update(ws,d,4);
+   events.emit('quest_abandon',ws,{quest:tid,questName:d.name});
   }else if(id===303){
    if(!s.active[tid]||!near(r,npc)||!talkPending(r,d,npc))return fail('Hãy đến đúng NPC của nhiệm vụ.');
    d.objectives.forEach((v,i)=>{if(v.kind===2&&v.id===npc)s.active[tid].counts[i]=v.need;});update(ws,d,stateOf(r,d));
+   progressed(ws,d);
   }else{const error=complete(ws,d,npc);if(error)return fail(error);}
   save();result(ws,act,tid,true,npc);sync(ws);return true;
  }
@@ -288,15 +297,15 @@ module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inve
    const d=byId.get(Number(tid));if(!d)continue;
    d.objectives.forEach((v,i)=>{
     if(v.kind===kind&&v.id===id&&(!v.sceneId||v.sceneId===scene)&&t.counts[i]<v.need){t.counts[i]=Math.min(v.need,t.counts[i]+amount);touched.add(d);}
-    if(kind===1&&v.kind===3&&v.drop?.monsters?.includes(id)&&(!v.sceneId||v.sceneId===scene)&&held(r,v.id)<v.need&&random()<(v.drop.chance??1)&&inventory.grant(r,v.id,1)){bag=true;touched.add(d);}
+    if(kind===1&&v.kind===3&&v.drop?.monsters?.includes(id)&&(!v.sceneId||v.sceneId===scene)&&held(r,v.id)<v.need&&random()<(v.drop.chance??1)&&inventory.grant(r,v.id,1)){bag=true;touched.add(d);events.emit('item',ws,{action:'grant',item:v.id,count:1,source:'quest_drop',quest:d.id});}
    });
   }
   if(bag)inventory.snapshot(ws);
-  for(const d of touched)update(ws,d,stateOf(r,d));
+  for(const d of touched){update(ws,d,stateOf(r,d));progressed(ws,d);}
   if(touched.size){save();marks(ws);}
  }
  // Per-tick: objectives counted from owned state (bag, stable, position) change without a packet.
- function refresh(ws){const s=init(ws.role);ws.taskCounts ||= {};let changed=false;for(const id of Object.keys(s.active)){const d=byId.get(Number(id));if(!d)continue;const signature=JSON.stringify([counts(ws.role,d),ready(ws.role,d)]);if(ws.taskCounts[id]!==signature){ws.taskCounts[id]=signature;update(ws,d,stateOf(ws.role,d));changed=true;}}if(changed){save();marks(ws);}}
+ function refresh(ws){const s=init(ws.role);ws.taskCounts ||= {};let changed=false;for(const id of Object.keys(s.active)){const d=byId.get(Number(id));if(!d)continue;const signature=JSON.stringify([counts(ws.role,d),ready(ws.role,d)]);if(ws.taskCounts[id]!==signature){const known=ws.taskCounts[id]!==undefined;ws.taskCounts[id]=signature;update(ws,d,stateOf(ws.role,d));changed=true;if(known)progressed(ws,d);}}if(changed){save();marks(ws);}}
  return {init,handle,sync,event,refresh,needsItem,targets,openObjectives,levelWait,login(ws){send(ws,325,w=>w.u8(ws.role.party||0));sync(ws);},definitions:defs};
 };
 module.exports.init=init;module.exports.writeInfo=writeInfo;module.exports.validate=validate;module.exports.KINDS=KINDS;module.exports.loadCatalog=loadCatalog;module.exports.aimAtSpawns=aimAtSpawns;module.exports.bossDrops=bossDrops;

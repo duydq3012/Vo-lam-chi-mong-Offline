@@ -74,7 +74,7 @@ test('an override on disk is applied by init() before modules read it', () => {
 test('giftcodes follow admin edits live, with an expiry date and a server-wide use limit', () => {
   const welfare = require('../src/gameplay/welfare.cjs');
   const notes = [], roles = [];
-  const role = (id, account) => ({ id, account, level: 10, copper: 0, inventory: { pages: 10, slots: [] } });
+  const role = (id, account) => ({ id, account, level: 20, copper: 0, inventory: { pages: 10, slots: [] } });
   const w = welfare({ send: (ws, id, fn) => { if (id === 112) { const out = []; fn({ u8() { return this; }, str(s) { out.push(s); return this; } }); notes.push(out[0]); } },
     save() {}, grant: () => true, roles: () => roles, now: () => new Date('2026-12-25T12:00:00').getTime() });
   const redeem = (r, code) => {

@@ -43,9 +43,10 @@ test('only original monsters spawn with correct resources; kills reward once and
   const count=world.instance(20001).entities.size;game.dummy(ws);assert.equal(world.instance(20001).entities.size,count);
   const expected={level:ws.role.level,exp:ws.role.exp,free:ws.role.free,copper:ws.role.copper};reward(expected,mob.actor.exp,mob.actor.copper);
   mob.actor.hp=1;const b=Buffer.alloc(4);b.writeUInt32BE(mob.id);game.handle(ws,6,b);
-  assert.equal(mob.actor.hp,0);assert.equal(ws.role.level,2);assert.equal(ws.role.exp,expected.exp);assert.equal(ws.role.free,15);
+  // The kill pays exactly what progression.reward gives (the LOCAL leveling curve decides whether it levels up).
+  assert.equal(mob.actor.hp,0);assert.equal(ws.role.level,expected.level);assert.equal(ws.role.exp,expected.exp);assert.equal(ws.role.free,expected.free);
   const copper=ws.role.copper;game.handle(ws,6,b);assert.equal(ws.role.copper,copper);
-  assert.ok(packets.some(p=>p.id===113&&p.b.readUInt16BE()===2&&p.b.readDoubleBE(10)===requiredExp(2)));
+  assert.ok(packets.some(p=>p.id===113&&p.b.readUInt16BE()===expected.level&&p.b.readDoubleBE(10)===requiredExp(expected.level)));
  } finally {game.effects.close();game.jump.close();}
 });
 test('catalog-backed packs use verified models and fill only declared original map membership',()=>{

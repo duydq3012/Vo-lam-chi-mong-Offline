@@ -136,7 +136,9 @@ test('Ân Sư Lệnh is consumed for the catalogued exp and only once reported u
   const { api, last } = harness([a]);
   api.handle(a, 878, body(w => w.u8(14)));
   assert.deepEqual(a.role.inventory.slots, []);
-  assert.ok(a.role.level > 50, 'the item grants its catalogued drugValue as exp');
+  const progression = require('../src/gameplay/progression.cjs');
+  assert.equal(a.role.level, 50);
+  assert.equal(a.role.exp, progression.pillExp(50000000, 50), 'the catalogued drugValue, capped like every EXP pill');
   assert.equal(api.state(a.role).usedAnSu, true);
   assert.equal(last(15, a).b[5] & 2, 2, 'the Self flags byte reports usedAnSu');
   api.handle(a, 878, body(w => w.u8(14)));

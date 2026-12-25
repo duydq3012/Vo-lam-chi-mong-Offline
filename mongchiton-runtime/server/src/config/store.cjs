@@ -82,10 +82,11 @@ function keepHistory(name, at, value) {
 function init(configDir) {
   dir = configDir;
   const loaded = [];
-  for (const { name } of registry.list) {
+  for (const { name, fillMissing } of registry.list) {
     if (!overridden(name)) continue;
     try {
-      const { errors, value } = validate(name, JSON.parse(fs.readFileSync(overrideFile(name), 'utf8')), defaults(name), { items: ANY_ITEM });
+      const saved = JSON.parse(fs.readFileSync(overrideFile(name), 'utf8'));
+      const { errors, value } = validate(name, fillMissing ? { ...defaults(name), ...saved } : saved, defaults(name), { items: ANY_ITEM });
       if (errors.length) throw new Error(errors.slice(0, 5).join(' '));
       apply(name, value); loaded.push(name);
     } catch (error) { console.error(`[config] ${name}: override ignored, default kept`, error.message); }

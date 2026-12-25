@@ -17,6 +17,7 @@
 // The NPC menu (S320, chunk-2VQ6R7QO `pe`) carries function 16 (`vU`), which opens the list panel.
 // The protocol scene id never changes; each copy is a world place key `<scene>#<run>` (world.cjs).
 // Catalog and every number in it: server/data/instances.json (local rules are marked there).
+const events = require('../monitoring/event-log.cjs');
 const catalog = require('../../data/instances.json');
 const OP = { list: 650, enter: 651, reply: 652, portal: 654, talk: 300, portalCore: 10051, travel: 2041 };
 const S = { menu: 320, list: 670, ask: 671, status: 672, countdown: 673, fail: 674, state: 675, ports: 678, notice: 112 };
@@ -188,7 +189,9 @@ module.exports = function instances({ send, clients, save, world, scenes, collis
     stop(ws);
     if (ws.entity) world.remove(ws.entity);
     ws.entity = null; ws.itemShop = null; ws.place = place; ws.placeAnnounced = false;
+    const from = ws.role.scene;
     Object.assign(ws.role, { scene, x: point.x, y: point.y });
+    events.emit('scene', ws, { from, to: scene, via: 'instance', place: place?.key });
     ws.ready = false;
     send(ws, 102, w => w.i32(scene).i16(point.x).i16(point.y).u8(0));
     save();
@@ -356,7 +359,7 @@ module.exports = function instances({ send, clients, save, world, scenes, collis
   function complete(run) {
     run.done = true; run.closeAt = now() + data.closeAfterClearSecs * 1000;
     for (const ws of inside(run)) {
-      const levels = reward(ws.role, run.def.reward?.exp || 0, run.def.reward?.copper || 0);
+      const levels = reward(ws.role, run.def.reward?.exp || 0, run.def.reward?.copper || 0, 'activity');
       refresh(ws, levels);
       notice(ws, `Vượt phó bản ${run.def.name}: +${run.def.reward?.exp || 0} EXP, +${run.def.reward?.copper || 0} đồng.${levels ? ` Đạt cấp ${ws.role.level}!` : ''} Phó bản đóng sau ${data.closeAfterClearSecs} giây.`);
     }

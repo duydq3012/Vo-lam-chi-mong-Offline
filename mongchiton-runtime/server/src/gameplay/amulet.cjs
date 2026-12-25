@@ -10,6 +10,7 @@
 // rules in server/data/amulet-rules.json, flagged the same way the EXP/respawn curves are.
 const data = require("../../../resolved-data/client-data/amulet.json");
 const rules = require("../../data/amulet-rules.json");
+const ledger = require("../monitoring/economy.cjs");
 
 // amulets (grade 1-5) + special (grade 6-8) are the eight Hộ Thân Phù grades; relics the ten Xá Lợi.
 const AMULETS = [...(data.amulets || []), ...(data.special || [])].slice().sort((a, b) => a.grade - b.grade);
@@ -215,6 +216,7 @@ module.exports = function createAmulet({ send, save, inventory, onChange = () =>
     const err = takeItems(r, [[MAT.tuLinhChau, step.need[grade] | 0]]);
     if (err) return refuse(ws, KIND.AMULET, err);
     r.copper -= step.copper[grade] | 0;
+    ledger.sink(r, "upgrade", step.copper[grade] | 0);
     const rate = Math.min(100, (step.rate[grade] | 0) + a.luck);
     if (random() * 100 < rate) {
       held.id = AMULET_BY_GRADE.get(grade + 1);
@@ -237,6 +239,7 @@ module.exports = function createAmulet({ send, save, inventory, onChange = () =>
     const err = takeItems(r, [[MAT.tuLinhChau, step.need[grade] | 0]]);
     if (err) return refuse(ws, KIND.RELIC, err);
     r.copper -= step.copper[grade] | 0;
+    ledger.sink(r, "upgrade", step.copper[grade] | 0);
     // A miss keeps the Xá Lợi (and its võ công type) in place; only the material is spent.
     if (random() * 100 < (step.rate[grade] | 0)) {
       const nextId = RELIC_BY_GRADE.get(grade + 1);
@@ -260,6 +263,7 @@ module.exports = function createAmulet({ send, save, inventory, onChange = () =>
     const err = takeItems(r, needs);
     if (err) return refuse(ws, KIND.RESET, err);
     r.copper -= rules.relicReset.copper;
+    ledger.sink(r, "upgrade", rules.relicReset.copper);
     const rate = Math.min(100, rules.relicReset.rate + stones * LUCK_PCT);
     if (random() * 100 < rate) {
       let next = relicSkill(it), guard = 0;

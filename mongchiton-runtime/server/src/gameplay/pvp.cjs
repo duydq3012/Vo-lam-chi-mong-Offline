@@ -160,7 +160,7 @@ module.exports = function pvp({ send, clients, world, scenes, roles, save, notic
   // Rewards for a completed Ám sát / Báo thù are LOCAL: the client's reward table is on the cross-server
   // Thích Khách Mật Lệnh backend, which this local server does not host (see docs/PROTOCOL-PK.md).
   function grantReward(ws, rw, text) {
-    if (rw.exp || rw.copper) progress(ws.role, rw.exp || 0, rw.copper || 0);
+    if (rw.exp || rw.copper) progress(ws.role, rw.exp || 0, rw.copper || 0, 'activity');
     notice(ws, text);
     refresh(ws);
   }

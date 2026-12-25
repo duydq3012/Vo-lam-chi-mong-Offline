@@ -9,7 +9,9 @@ const tables = require('../data/drop-tables.json');
 const monsters = require('../../resolved-data/original-monsters.json');
 
 const defs = new Map(createInventory.itemDefinitions.map(d => [d.id, d]));
-const original = new Set([...require('../../resolved-data/original-mall.json').items, ...require('../data/original-items.json').items].map(d => d.id));
+const original = new Set([...require('../../resolved-data/original-mall.json').items, ...require('../data/original-items.json').items,
+  // Item defs captured from the original server (S240), e.g. the skill books the S202 skill table names.
+  ...[].concat(require('../../resolved-data/captured/item-defs.json').items || require('../../resolved-data/captured/item-defs.json'))].map(d => d.id));
 const genericIds = new Set(rules.pools.flatMap(p => p.items.map(i => i.id)));
 
 // A pure drops instance with a scripted RNG: `queue` feeds each random() in order, then `rest`.
@@ -29,7 +31,21 @@ test('every band and boss-bonus entry is a real, level-appropriate catalog item,
   for (const band of tables.bands) for (const pool of band.pools) for (const e of pool.items) check(e, band.maxLevel, band.name);
   // Boss bonus is gated only by the boss level; its ceiling is the top band's maxLevel.
   const top = Math.max(...tables.bands.map(b => b.maxLevel));
-  for (const pool of tables.boss.bonus) for (const e of pool.items) check(e, top, 'boss-bonus');
+  // The skill-book pool follows each book's learn level instead (its own window, checked below).
+  for (const pool of tables.boss.bonus) for (const e of pool.items) check(e, pool.name === 'skill-books' ? e.maxLevel : top, 'boss-bonus');
+});
+
+test('bosses drop the skill books that no shop or quest gives, around the level that learns them', () => {
+  const pool = tables.boss.bonus.find(p => p.name === 'skill-books');
+  assert.ok(pool && pool.bossChance > 0 && pool.chance === 0, 'boss-only pool');
+  const skills = new Map(require('../data/skills.json').filter(s => s.book).map(s => [s.book, s]));
+  assert.ok(pool.items.length >= 30);
+  for (const e of pool.items) {
+    const skill = skills.get(e.id);
+    assert.ok(skill, `${e.id} teaches a skill`);
+    assert.equal(defs.get(e.id).kind, 5, `${e.name} is a usable book`);
+    assert.ok(e.minLevel <= skill.needLevel && skill.needLevel <= e.maxLevel, `${e.name} window`);
+  }
 });
 
 test("a monster's cfgId picks its captured level band; guards and unknowns get none", () => {

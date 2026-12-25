@@ -249,7 +249,7 @@ module.exports = function ({ send, clients, roles, save, stats = () => ({}),
       const target = q.i32(); q.end();
       const row = entry(r, target);
       if (!row || !((row.exp || 0) + (row.prestige || 0))) return result(ws, false), true;
-      if (row.exp) progression.reward(r, row.exp, 0);
+      if (row.exp) progression.reward(r, row.exp, 0, 'mentor');
       m.prestige += row.prestige || 0;
       row.exp = 0; row.prestige = 0;
       save(); changed(ws); self(ws); result(ws, true);
@@ -260,7 +260,7 @@ module.exports = function ({ send, clients, roles, save, stats = () => ({}),
       const key = op === C.ClaimExp ? 'exp' : 'prestige', amount = m.pending[key] || 0;
       if (!amount) return notice(ws, 'Chưa có thưởng để nhận.'), true;
       m.pending[key] = 0;
-      if (op === C.ClaimExp) progression.reward(r, amount, 0); else m.prestige += amount;
+      if (op === C.ClaimExp) progression.reward(r, amount, 0, 'mentor'); else m.prestige += amount;
       save(); changed(ws); self(ws);
       candidates(ws, view(r), 1, 10);
     }
@@ -303,7 +303,7 @@ module.exports = function ({ send, clients, roles, save, stats = () => ({}),
       r.inventory.slots = r.inventory.slots.filter(it => it.count > 0);
       // drugValue of item 2007 in the original catalog: 50,000,000 exp.
       const def = require('./inventory.cjs').itemDefinitions.find(d => d.id === ANSU_ID);
-      progression.reward(r, def?.drugValue || 0, 0);
+      progression.reward(r, progression.pillExp(def?.drugValue || 0, r.level), 0, 'pill');
       m.usedAnSu = true;
       save(); changed(ws); self(ws);
       notice(ws, T('#使用恩师令，可获得巨额经验，出师更迅速。'));

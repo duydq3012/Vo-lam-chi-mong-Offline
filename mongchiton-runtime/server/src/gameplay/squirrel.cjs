@@ -5,6 +5,7 @@
 // winning one); the client animation is cosmetic. Pending state r.squirrel.pending = { box, awards, hit } survives
 // closing the panel and relogin, so a spent Thông is never lost. LOCAL reward table: server/data/squirrel.json.
 const data = require('../../data/squirrel.json');
+const equipQuality = require('./equip-quality.cjs');
 
 const BOXES = [3100, 3200, 3300];
 const GOLD = [3011, 3012, 3013, 3014, 3015];
@@ -124,7 +125,9 @@ module.exports = function createSquirrel({ send, save = () => {}, grant = () => 
     const r = ws.role, st = pending(r);
     if (!st || st.box !== box) return;
     const prize = st.awards.find((a) => a.pos === st.hit);
-    if (!prize || !grant(r, prize.itemId, prize.count)) { notice(ws, 'Túi đầy, hãy dọn chỗ rồi lĩnh bảo'); return; }
+    // A chest prize is a random drop: its equipment rolls a colour (equip-quality.cjs, normal weights).
+    const mint = d => equipQuality.roll(d, { random })?.state;
+    if (!prize || !grant(r, prize.itemId, prize.count, undefined, mint)) { notice(ws, 'Túi đầy, hãy dọn chỗ rồi lĩnh bảo'); return; }
     state(r).pending = null;
     save();
     // Only S1303 after a receive: the client's S1302 clear() runs stopTimers(), which resets the panel's

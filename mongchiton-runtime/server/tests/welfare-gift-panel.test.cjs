@@ -36,7 +36,7 @@ const CODES = { GOOD: { copper: 100, items: [{ id: 900001, count: 1 }] } };
 function setup({ clock = new Date(2026, 11, 24, 23, 0).getTime(), grant: grantOverride } = {}) {
   const packets = [], state = { now: clock };
   const grant = grantOverride || ((r, id, n) => { if (!catalog.has(id)) return false; r.inventory.slots.push({ id, slot: 100 + r.inventory.slots.length, count: n }); return true; });
-  const role = { id: 1, account: 'acc', copper: 0, inventory: { pages: 10, slots: [] } };
+  const role = { id: 1, account: 'acc', level: 20, copper: 0, inventory: { pages: 10, slots: [] } };
   const w = create({ send: (ws, id, fn) => { const wr = new Writer(); fn(wr); packets.push({ id, b: wr.bytes() }); },
     save: () => {}, grant, itemDefs: itemDefinitions, roles: () => [role], now: () => state.now, config: CONFIG, codes: CODES });
   return { w, ws: { ready: true, role }, role, packets, state };

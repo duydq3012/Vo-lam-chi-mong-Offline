@@ -18,11 +18,19 @@ test('welfare packets drive điểm danh and giftcode over the wire', { timeout:
   let child; const sockets = [];
   const start = async () => { child = spawn(process.execPath, ['server/index.cjs'], { env: { ...process.env,
     OPEN_LOGIN: '1', OFFLINE: '1', MYSQL_URL: '', REDIS_URL: '', PORT: String(port), STATE_FILE: state,
-    SAVE_INTERVAL_MS: '60000', CDN_MISS_LOG: path.join(dir, 'miss.log') }, stdio: ['ignore', 'pipe', 'pipe'] });
-    await once(child.stdout, 'data'); };
+    SAVE_INTERVAL_MS: '60000', CONFIG_DIR: path.join(dir, 'config'),CDN_MISS_LOG: path.join(dir, 'miss.log') }, stdio: ['ignore', 'pipe', 'pipe'] });
+    // The config override is logged before the listen line, so wait for the port itself.
+    for (let i = 0; i < 100; i++) {
+      try { if ((await fetch(`http://127.0.0.1:${port}/healthz`)).ok) return; } catch {}
+      await new Promise(r => setTimeout(r, 100));
+    }
+    throw Error('server did not start'); };
   const api = async (route, body) => (await fetch(`http://127.0.0.1:${port}/api/${route}`, { method: 'POST',
     headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
   try {
+    // A new character is level 1; this test is about the wire path, so the giftcode level gate is off.
+    await fs.mkdir(path.join(dir, 'config'));
+    await fs.writeFile(path.join(dir, 'config', 'economy.json'), JSON.stringify({ giftcodeMinLevel: 0 }));
     await start();
     const { token } = await api('login', { account: 'welf' });
     const { role } = await api('role/create', { token, name: 'welf', party: 1, head: 10 });

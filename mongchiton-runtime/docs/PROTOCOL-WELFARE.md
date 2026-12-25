@@ -61,7 +61,8 @@ list** is `u8 n` followed by `n` rewards.
   each once per day; the accumulator resets on the server-local day. `logins` are total-login-day
   rewards claimed by hand with `LoginClaim(day)`.
 - **Giftcode** (`CodeRedeem` → `Code` + `CodeDone`): redeem a code (matched case-insensitively) once
-  per account for its copper / tpoint / items; a used, unknown or already-redeemed code is refused with
+  per account for its copper / tpoint / items (LOCAL: items and tpoint arrive bound, and the character
+  needs `economy.giftcodeMinLevel`); a used, unknown or already-redeemed code is refused with
   a notice (S112). The event id argument is accepted and ignored (single local code namespace).
 - **Thành tựu**: the danh-hiệu (title) half is in `server/src/gameplay/titles.cjs`
   (572/576/577/578 → 586/587). The achievement half — the shared Catalog(570→580)/Info(571→581) packets

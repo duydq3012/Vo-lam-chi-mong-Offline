@@ -1,0 +1,24 @@
+{
+  "source": "LOCAL rules (no level EXP table was captured from the original game). The EXP each level needs is derived from a play-time target: a player grinding monsters of their own level reaches `pace.targetLevel` after `pace.days` x `pace.hoursPerDay` hours. Cumulative hours to level L follow targetHours x (L / targetLevel) ^ shape (early levels fast, later ones slow), and one hour of play at level L is worth killsPerHour monster kills of that level (monster EXP 35 + 15 x level, monsters.cjs) divided by monsterShare, the part of a player's EXP that comes from monsters (quests, activities and AFK bring the rest). Levels past targetLevel keep the same curve up to maxLevel. sourceMultiplier scales the EXP of each source; questCapMinutes caps one quest's EXP at that many minutes of grinding at the quest's level (the publisher quest table gives up to 200,000,000 EXP, made for a curve this server does not have); pillCapMinutes caps one EXP pill (Tu Đơn, Hộp Kinh Nghiệm, Lệnh Ân Sư, fixed catalog values up to 1,000,000,000) at that many minutes of grinding at the user's level.",
+  "maxLevel": 200,
+  "pace": {
+    "targetLevel": 120,
+    "days": 30,
+    "hoursPerDay": 6,
+    "shape": 2.2,
+    "killsPerHour": 450,
+    "monsterShare": 0.7
+  },
+  "questCapMinutes": 6,
+  "pillCapMinutes": 30,
+  "sourceMultiplier": {
+    "monster": 1,
+    "quest": 1,
+    "activity": 1,
+    "afk": 1,
+    "feast": 1,
+    "mentor": 1,
+    "pill": 1,
+    "other": 1
+  }
+}

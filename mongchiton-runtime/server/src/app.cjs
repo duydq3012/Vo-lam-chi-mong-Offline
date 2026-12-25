@@ -26,6 +26,10 @@ const { newTicket, TICKET_LENGTH, TICKET_RATE } = require("./auth/portal.cjs");
 // nobody can lock everyone else out by minting them.
 let tickets = new Sessions(120000, 10000, { tokenLength: TICKET_LENGTH, evictOldest: true });
 const ticketLimiter = new (require("./auth/limiter.cjs").Limiter)(TICKET_RATE);
+const isLoadtest = require("./auth/loadtest-key.cjs").createLoadtestCheck(process.env.LOADTEST_KEY);
+// Optional event log (EVENT_LOG); every call is a no-op without it.
+const events = require("./monitoring/event-log.cjs");
+const economyLedger = require("./monitoring/economy.cjs");
 let portal;
 const registerPage = path.join(__dirname, "../public/dang-ky.html");
 // The original portal's "Đăng ký" button points at the publisher's site; serve ours instead. The
@@ -115,6 +119,7 @@ function save() { checkpoint.dirty(); }
 const FEMALE_PARTIES = new Set([3, 4]);
 const sexOfParty = (party) => (FEMALE_PARTIES.has(Number(party)) ? 1 : 0);
 const { HEAD_MIN, HEAD_MAX } = require("./admin/actions.cjs");
+const { planReply } = require("./admin/bots.cjs");
 const ROLE_SLOTS = 4;
 // The one place a character is born, shared by /api/role/create and the admin panel.
 function createRole({ account, name, party, head, sex }) {
@@ -220,6 +225,11 @@ const server = http.createServer(async (req, res) => {
     if (p === "/healthz") return json({ ...health(clients.size, draining), storage: { database: sqlStore ? "mysql" : "json", sessions: process.env.REDIS_URL ? "redis" : "memory" }, instances: world.instances.size, persistence: { dirtyRevision: checkpoint.revision, savedRevision: checkpoint.saved, error: checkpoint.lastError } }, draining || checkpoint.lastError ? 503 : 200);
     if (draining) return json({ ok: false, error: "unavailable" }, 503);
     if (await admin.handle(req, res, p, clientIp(req))) return;
+    // The bot process polls its market plan with the load-test key (docs/LOAD-TEST.md).
+    if (p === "/lapi/loadtest/market-plan") {
+      const reply = planReply(req.method, req.headers["x-loadtest-key"], isLoadtest, admin.marketPlan);
+      return json(reply.body, reply.status);
+    }
     if (p.endsWith("vlcm.client.json"))
       return json({
         api: "/lapi",
@@ -258,8 +268,9 @@ const server = http.createServer(async (req, res) => {
       try { b = raw ? JSON.parse(raw) : {}; } catch { return json({ ok: false, error: "json" }, 400); }
       if (!b || typeof b !== "object" || Array.isArray(b)) return json({ ok: false }, 400);
       const bearer = req.headers.authorization?.replace("Bearer ", "");
+      const unlimited = isLoadtest(req.headers["x-loadtest-key"]);
       if (portalRoute) {
-        const result = await portal.handle(portalRoute, req.method, b, bearer, clientIp(req), publicOrigin(req));
+        const result = await portal.handle(portalRoute, req.method, b, bearer, clientIp(req), publicOrigin(req), unlimited);
         if (result.retryAfter) res.setHeader("Retry-After", String(result.retryAfter));
         return json(result.body, result.status);
       }
@@ -289,9 +300,9 @@ const server = http.createServer(async (req, res) => {
         return json({ ok: true, servers: [sv], last: 1000 });
       if (!a && !p.endsWith("/random-name")) return json({ ok: false, error: "session" }, 401);
       if (p.endsWith("/ticket")) {
-        const wait = ticketLimiter.blocked(a);
+        const wait = unlimited ? 0 : ticketLimiter.blocked(a);
         if (wait) { res.setHeader("Retry-After", String(wait)); return json({ ok: false, error: "Bạn thao tác quá nhanh, hãy thử lại sau." }, 429); }
-        ticketLimiter.hit(a);
+        if (!unlimited) ticketLimiter.hit(a);
         const ticket = newTicket(); await tickets.set(ticket, a); return json({ ok: true, ticket, server: sv });
       }
       if (p.endsWith("/role/list"))
@@ -329,6 +340,7 @@ const server = http.createServer(async (req, res) => {
           console.error("role create save", error.code || error.message);
           return json({ ok: false, error: "Không lưu được nhân vật, hãy thử lại sau." });
         }
+        events.emit("role_create", role, { ip: clientIp(req), party, head });
         return json({
           ok: true,
           role,
@@ -437,7 +449,7 @@ const server = http.createServer(async (req, res) => {
 const { Writer, frames, validate, isProtocolError } = require("./network/codec.cjs");
 function send(ws, id, fn = () => {}) {
   if (ws.readyState !== 1) return;
-  if (ws.bufferedAmount > config.maxBufferedBytes) { metrics.backpressure++; ws.close(1013, "Slow consumer"); return; }
+  if (ws.bufferedAmount > config.maxBufferedBytes) { metrics.backpressure++; events.emit("rate_limit", ws, { reason: "slow_consumer" }); ws.close(1013, "Slow consumer"); return; }
   const w = new Writer();
   w.u16(0).i32(id); fn(w);
   const b = w.bytes();
@@ -445,9 +457,11 @@ function send(ws, id, fn = () => {}) {
   b.writeUInt16BE(b.length);
   metrics.packetsOut++; ws.send(b);
 }
-function enter(ws) {
+// `via` and `from` only feed the event log: how this scene entry happened and where from.
+function enter(ws, via, from) {
   ws.ready = false;
   let r = ws.role;
+  events.emit("scene", ws, { from, to: r.scene, via });
   send(ws, 102, (w) => w.i32(r.scene).i16(r.x).i16(r.y).u8(0));
 }
 const { World } = require("./world/world.cjs");
@@ -499,7 +513,8 @@ function transferScene(ws,sceneId) {
   gameplay.meditation.stop(ws);gameplay.auto.stop(ws);gameplay.jump.stop(ws);
   // No entity between S102 and C2 (a scene still loading): nothing to remove from the world.
   if(ws.entity)world.remove(ws.entity);ws.entity=null;ws.itemShop=null;
-  Object.assign(ws.role,{scene:sceneId,...point});enter(ws);return true;
+  const from=ws.role.scene;
+  Object.assign(ws.role,{scene:sceneId,...point});enter(ws,"teleport",from);return true;
 }
 const titles = require("./gameplay/titles.cjs")({send,roles:()=>db.roles,clients,save});
 const titleTimer=setInterval(()=>titles.sync(),2000);titleTimer.unref();
@@ -510,7 +525,8 @@ let accounts;
 const admin = require("./admin/http.cjs")({
   token: config.adminToken, allowRemote: config.adminRemote, local: config.adminLocal,
   roles: () => db.roles, save, flush: () => checkpoint.flush(), scenes,
-  init: r => gameplay.init(r), grant: (r, id, count) => gameplay.inventory.grant(r, id, count, false),
+  init: r => gameplay.init(r), grant: (r, id, count, mint) => gameplay.inventory.grant(r, id, count, false, mint),
+  recall: (r, itemId) => gameplay.economy.stall.recall(r, itemId),
   online: r => { const ws = owners.get(r.id); return ws?.readyState === 1 ? ws : null; },
   // Same packets the game sends after a purchase or an equipment change.
   // Re-push every piece of state the client holds, so an admin edit lands in a running game instead
@@ -565,7 +581,8 @@ function writeEntity(w, r) {
     .u8(hp <= 0 ? 1 : 0); // dead flag: a fallen player enters AOI as a corpse
   appearance.write(w,r).u16(0);
 }
-const autoTimer=setInterval(()=>{for(const ws of clients){try{gameplay.tick(ws);gameplay.auto.tick(ws)}catch(e){console.error('auto tick',e.message);ws.auto=null}}},50);
+function autoTick(){for(const ws of clients){try{gameplay.tick(ws);gameplay.auto.tick(ws)}catch(e){console.error('auto tick',e.message);ws.auto=null}}}
+const autoTimer=setInterval(events.enabled?()=>{const start=performance.now();autoTick();events.tick(performance.now()-start);}:autoTick,50);
 autoTimer.unref();
 // Monster speech bubbles (S825 MonsterSay) for what each player can see; rate and caps in the module.
 const mobSpeech = require("./gameplay/mob-speech.cjs")({ send, world, table: mobtalk.table });
@@ -588,12 +605,21 @@ const pingTimer = setInterval(() => {
     if (peer.role) { send(peer, 10002, (w) => w.f64(Date.now()).u16(0)); renewSession(peer); }
 }, 5000);
 pingTimer.unref();
+function logLogout(ws) {
+  const packets = Object.fromEntries(ws.packetCounts || []);
+  events.emit("logout", ws, {
+    code: ws.closeInfo?.code, reason: ws.closeInfo?.reason,
+    seconds: Math.round((Date.now() - ws.loginAt) / 1000),
+    packetsTotal: Object.values(packets).reduce((a, b) => a + b, 0), packets,
+  });
+}
 // Logout work for one socket, run once: on its close event, or at once when a newer login of the same
 // role takes over (then the old socket's late close event must not touch the new session).
 function detach(ws) {
   if (ws.detached) return;
   ws.detached = true;
   clients.delete(ws);
+  if (events.enabled && ws.role) logLogout(ws);
   if(ws.role)gameplay.social.logout(ws);
   if(ws.role)for(const m of [gameplay.mentor,gameplay.wedding,gameplay.arena,gameplay.huashan])m.logout(ws);
   if(ws.role)gameplay.questSpawns.logout(ws);
@@ -666,28 +692,31 @@ function routeChat(ws, channel, targetName, text) {
   }
 }
 const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 65536 });
-wss.on("connection", (ws) => {
+wss.on("connection", (ws, req) => {
   if (draining || clients.size >= config.maxConnections) { ws.close(1013, "Unavailable"); return; }
+  if (events.enabled) { ws.ip = clientIp(req); ws.userAgent = String(req.headers["user-agent"] || "").slice(0, 200); }
   ws.budget = new Budget(config.packetRate, config.packetBurst);
   clients.add(ws);
   ws.on("error", console.error);
-  ws.on("close", () => detach(ws));
+  ws.on("close", (code, reason) => { ws.closeInfo ||= { code, reason: String(reason || "") }; detach(ws); });
   let pending = 0, pendingBytes = 0, processing = Promise.resolve();
   ws.on("message", (data, isBinary) => {
-    if (pending >= 64 || pendingBytes + data.length > 131072) { ws.close(1008, "Command queue full"); return; }
+    if (pending >= 64 || pendingBytes + data.length > 131072) { events.emit("rate_limit", ws, { reason: "queue_full" }); ws.close(1008, "Command queue full"); return; }
     pending++; pendingBytes += data.length;
     processing = processing.then(async () => {
     try {
       if (draining || ws.readyState !== 1) return;
       if (!isBinary) throw Error("binary required");
       const batch = frames(data);
-      if (!ws.budget.take(batch.length)) { metrics.rateLimited++; ws.close(1008, "Rate limit"); return; }
+      if (!ws.budget.take(batch.length)) { metrics.rateLimited++; events.emit("rate_limit", ws, { reason: "packet_rate", packets: batch.length }); ws.close(1008, "Rate limit"); return; }
       for (const { id, body: b } of batch) {
+        ws.lastPacket = id;
         try { validate(id, b); } catch (e) {
-          if (id === 1) { metrics.packetErrors++; console.error("packet", e.message); kick(ws, KICK.format, "Malformed login"); return; }
+          if (id === 1) { metrics.packetErrors++; events.emit("packet_error", ws, { packet: id, error: e.message }); console.error("packet", e.message); kick(ws, KICK.format, "Malformed login"); return; }
           throw e;
         }
         metrics.packetsIn++;
+        events.packet(ws, id);
         // A handler bug (anything but a malformed-packet error) is logged and the packet dropped; the
         // socket stays open. The catch is at the end of this loop body (left unindented).
         try {
@@ -719,6 +748,7 @@ wss.on("connection", (ws) => {
           // reconnecting, so two tabs cannot keep taking the role from each other) and detached now.
           const old = owners.get(r.id);
           if (old && old !== ws) {
+            old.closeInfo ||= { code: 1008, reason: "Replaced by a new login" };
             detach(old);
             kick(old, KICK.replaced, "Replaced by a new login");
           }
@@ -727,6 +757,8 @@ wss.on("connection", (ws) => {
           ws.sessionExpires = expires;
           if (r.body === 1) r.body = 158;
           ws.role = r;
+          ws.loginAt = Date.now();
+          events.emit("login", ws, { level: r.level, ip: ws.ip, userAgent: ws.userAgent });
           send(ws, 101, (w) =>
             w.u32(r.id).str(r.name).u8(r.sex).i32(r.body).f64(Date.now()).u8(0),
           );
@@ -738,7 +770,7 @@ wss.on("connection", (ws) => {
           gameplay.sheet(ws);
           gameplay.catalog(ws);
           gameplay.inventory.login(ws);
-          enter(ws);
+          enter(ws, "login");
           continue;
         }
         let r = ws.role;
@@ -852,6 +884,7 @@ wss.on("connection", (ws) => {
           let channel = b[p++],
             text = str().slice(0, 300);
           if (channel !== CHANNEL.near && channel !== CHANNEL.world) continue;
+          events.emit("chat", ws, { channel, length: text.length });
           for (const peer of clients) {
             if (!peer.role) continue;
             // Same world key, so a private dungeon copy does not hear the shared scene or other copies.
@@ -867,6 +900,7 @@ wss.on("connection", (ws) => {
         if (id === 390) {
           const channel = b[p++], target = str().normalize("NFC"), raw = str();
           if (p !== b.length) throw Error("chat length");
+          events.emit("chat", ws, { channel, length: Math.min(raw.length, 300) });
           routeChat(ws, channel, target, raw.slice(0, 300));
           continue;
         }
@@ -940,10 +974,11 @@ wss.on("connection", (ws) => {
               back = dest.trans?.find((t) => t.target === r.scene);
             world.remove(ws.entity);
             ws.entity = null;
+            const from = r.scene;
             r.scene = t.target;
             r.x = back?.x || Math.floor(dest.w / 2);
             r.y = back?.y || Math.floor(dest.h / 2);
-            enter(ws);
+            enter(ws, "portal", from);
             save();
           }
         }
@@ -951,11 +986,13 @@ wss.on("connection", (ws) => {
           // A failed hello (e.g. the session store) still closes: without S114 the client retries.
           if (id === 1 || isProtocolError(e)) throw e;
           metrics.packetErrors++;
+          events.emit("packet_error", ws, { packet: id, error: String(e?.message || e).slice(0, 200) });
           console.error("handler", id, e?.stack || e);
         }
       }
     } catch (e) {
       metrics.packetErrors++;
+      events.emit("packet_error", ws, { packet: ws.lastPacket, error: String(e.message).slice(0, 200) });
       console.error("packet", e.message);
       ws.close(1002, "Malformed packet");
     } finally { pending--; pendingBytes -= data.length; }
@@ -968,7 +1005,10 @@ async function bootstrap() {
     db = await sqlStore.load();
     checkpoint.write = snapshot => sqlStore.write(snapshot);
   }
+  if (events.enabled) checkpoint.onSaved = (ms, serializeMs) => events.saved(ms, serializeMs);
   if (fixFemaleSects(db.roles)) save();
+  // Next to the state file; it has its own timer, so no game handler waits for it.
+  economyLedger.start({ file: economyLedger.ledgerFile(store), roles: () => db.roles });
   if (process.env.REDIS_URL) {
     sessions = await require("./cache/redis-sessions.cjs").RedisSessions.connect(process.env.REDIS_URL, config.sessionTtlMs);
     portalSessions = sessions.scope("mct:portal:", config.sessionTtlMs, 32);
@@ -982,6 +1022,7 @@ async function bootstrap() {
     sessions: portalSessions, remember: rememberTokens, tickets, server: sv, roles: () => db.roles,
   });
   server.listen(Number(process.env.PORT || 3100), "127.0.0.1", () => {
+    events.startSampler(clients);
     const port = process.env.PORT || 3100;
     console.log("Client local: http://localhost:" + port + "/choi/");
     if (admin.enabled) console.log("Trang quản trị: http://localhost:" + port + "/admin/" + (admin.open ? " (không cần mã, chỉ từ máy này)" : ""));
@@ -1008,7 +1049,7 @@ function shutdown() {
   server.close(async () => {
     cdnMisses.close();
     try { save(); await checkpoint.close(); } catch { process.exitCode = 1; console.error("shutdown save failed"); }
-    finally { await sqlStore?.close(); await sessions.close?.(); clearTimeout(deadline); }
+    finally { await economyLedger.close(); await events.close(); await sqlStore?.close(); await sessions.close?.(); clearTimeout(deadline); }
   });
   wss.close();
 }

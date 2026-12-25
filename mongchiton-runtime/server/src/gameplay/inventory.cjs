@@ -1,4 +1,8 @@
 // Wire layout follows the original client ItemStore (chunk-LTSCT4IL).
+const events = require('../monitoring/event-log.cjs');
+const ledger = require('../monitoring/economy.cjs');
+const equipQuality = require('./equip-quality.cjs');
+const { isAlwaysBound, salePriceOf, saleDesc } = require('./item-rules.cjs');
 const MAX_PAGES = 10;
 const originalMall = require('../../../resolved-data/original-mall.json');
 const gear = [
@@ -106,8 +110,11 @@ const defById=new Map(defs.map(d=>[d.id,d]));
 // answered per id in handle(). The single login S240 carries the project's core catalog (with publisher
 // overrides applied), which keeps the login packet order protocol.test.cjs pins.
 const loginDefs=defs.filter(d=>taken.has(d.id));
-// An instance's colour byte (S241 record): its own quality, else the one the client tables give the item.
-const qualityOf=it=>it.quality??itemAssets.quality(it.id);
+// An instance's colour byte (S241 record): its own quality, else the catalog's (the ground label uses
+// the same order, so a drop keeps its colour in the bag).
+const qualityOf=it=>it.quality??(defById.get(it.id)?.quality||itemAssets.quality(it.id));
+// A piece with its own colour or attribute lines is never merged into another stack.
+const hasOwnState=it=>it.quality!=null||!!it.opts;
 // Preset forge state carried by a catalog definition (task-items.json): a shop-bought/granted weapon
 // arrives already starred/opted/innate. Reuses the existing instance stars/opts/innate fields.
 function presetTail(d){
@@ -220,8 +227,8 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
         for (const key of ['attack','defence','crit','dodge']) w.f64(d[key] || 0);
         w.i32(d.attackSpeed||0).i32(d.moveSpeed||0).f64(d.hp||0).f64(d.mp||0).i32(d.sp||0)
           .i32(d.icon).i32(d.iconBig??d.icon).i32(d.model||0).i32(d.coolingTime??1000)
-          .u8(d.publicType??1).i32(d.publicTime??1000).i32(d.stack||99).i32(d.buyPrice||0).i32(d.salePrice||0)
-          .u8(d.flags??(d.salePrice?3:0)).i32(d.durability||0).u16(d.drugType||0).i32(d.drugValue??d.value??0);
+          .u8(d.publicType??1).i32(d.publicTime??1000).i32(d.stack||99).i32(d.buyPrice||0).i32(salePriceOf(d))
+          .u8(d.flags??(salePriceOf(d)?3:0)).i32(d.durability||0).u16(d.drugType||0).i32(d.drugValue??d.value??0);
         for(let i=0;i<7;i++) w.i32(d.optMax?.[i]||0);
       }
     });
@@ -268,9 +275,12 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
   // Khoá (bound) is per instance: `bind: true` cannot be traded, mailed or put on a stall and sells to an
   // NPC at half price. Bound and unbound stacks of the same item never merge. Items saved before this
   // flag existed carry none and count as unbound.
-  function add(r,d,count,bind=false) {
-    const inv=r.inventory,limit=d.stack||99,bag=inv.slots.filter(it=>it.slot>=100);
-    const stacks=bag.filter(it=>it.id===d.id&&!!it.bind===!!bind);
+  // `mint(d)` gives the rolled colour/lines of each new piece of equipment (equip-quality.cjs); only
+  // random sources (drops, chests) pass it, so bought and quest items stay at catalog quality.
+  function add(r,d,count,bind=false,mint=null) {
+    const own=!!mint&&d.kind===2;
+    const inv=r.inventory,limit=own?1:d.stack||99,bag=inv.slots.filter(it=>it.slot>=100);
+    const stacks=own?[]:bag.filter(it=>it.id===d.id&&!!it.bind===!!bind&&!hasOwnState(it));
     if(stacks.reduce((n,it)=>n+limit-it.count,0)+(inv.pages*30-bag.length)*limit<count)return false;
     let left=count;
     for(const it of stacks){const n=Math.min(limit-it.count,left);it.count+=n;left-=n;}
@@ -278,14 +288,16 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
     // granted weapon arrives with its stars/opts/innate. Stackable items never have presets.
     const preset=presetTail(d);
     for(let slot=100;left>0;slot++)if(!inv.slots.some(it=>it.slot===slot)){
-      const n=Math.min(limit,left);inv.slots.push({slot,id:d.id,count:n,...preset,...(bind?{bind:true}:{})});left-=n;
+      const n=Math.min(limit,left),state=own?mint(d):null;
+      const opts=[...(preset.opts||[]),...(state?.opts||[]).map(o=>({...o}))].slice(0,equipQuality.MAX_LINES);
+      inv.slots.push({slot,id:d.id,count:n,...preset,...(state?.quality?{quality:state.quality}:{}),...(opts.length?{opts}:{}),...(bind?{bind:true}:{})});left-=n;
     }
     return true;
   }
   function wallet(ws) {send(ws,850,w=>w.f64(ws.role.wallet.gold).f64(ws.role.wallet.locked).f64(0));}
   const mallRows=originalMall.tabs.flatMap(t=>t.rows.map(row=>({...row,tab:t.tab})));
   const mallLimits=new Map((originalMall.limits||[]).flatMap(t=>t.rows.map(row=>[row.id,row.limit])));
-  const description=id=>mallRows.find(row=>row.itemId===id)?.desc || defById.get(id)?.desc || '';
+  const description=id=>saleDesc(id,mallRows.find(row=>row.itemId===id)?.desc || defById.get(id)?.desc || '');
   function limitState(r) {
     const day=new Date(Date.now()+7*3600000).toISOString().slice(0,10);
     if(r.mallPurchases?.day!==day)r.mallPurchases={day,rows:{}};
@@ -304,7 +316,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
     if(id===844){send(ws,854,w=>w.f64(0).f64(0).u8(0).i32(0));return true;}
     if(id===840) {
       const tab=b[0],captured=originalMall.tabs.find(t=>t.tab===tab),rows=captured?.rows||[];
-      send(ws,851,w=>{w.u8(tab).u32(captured?.hash||1).u8(1).u16(rows.length);for(const row of rows)w.i32(row.id).i32(row.itemId).i32(row.price).i32(row.origin).u8(+row.hot).u8(+row.off).str(row.name).i32(row.iconBig).str(row.effect).str(row.desc);});
+      send(ws,851,w=>{w.u8(tab).u32(captured?.hash||1).u8(1).u16(rows.length);for(const row of rows)w.i32(row.id).i32(row.itemId).i32(row.price).i32(row.origin).u8(+row.hot).u8(+row.off).str(row.name).i32(row.iconBig).str(row.effect).str(saleDesc(row.itemId,row.desc));});
       limits(ws,tab);
       wallet(ws);return true;
     }
@@ -318,6 +330,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
       send(ws,112,w=>w.u8(1).str('Không đủ TPoint hoặc chỗ trống trong túi.'));return true;
     }
     ws.role.wallet[key]-=cost;purchases[row.id]=(purchases[row.id]||0)+count;save();wallet(ws);snapshot(ws);limits(ws,row.tab);
+    events.emit('item',ws,{action:'buy',item:d.id,count,source:'mall',tpoint:cost,currency:key});
     send(ws,852,w=>w.i32(d.id).u8(1).u8(key==='locked'?2:1).i32(count));return true;
   }
   function login(ws) {
@@ -404,7 +417,9 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
     if(r.copper<cost)return {ok:false,reason:'copper',cost,name};
     if(!add(r,s.def,count))return {ok:false,reason:'bag',cost,name};
     r.copper-=cost;
+    ledger.sink(r,'npcBuy',cost);
     save();held(ws,[s.def]);snapshot(ws);self(ws);sheet(ws);
+    events.emit('item',ws,{action:'buy',item:itemId,count,source:'restock',copper:cost});
     return {ok:true,cost,name};
   }
   function shop(ws,id,b) {
@@ -446,19 +461,22 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
       if(r.copper<amount) {notice('Không đủ đồng.');return true;}
       if(!goods.some(g=>g.id===itemId)||!add(r,d,count)){notice('Túi đồ không đủ chỗ hoặc tiệm không bán vật phẩm này.');return true;}
       r.copper-=amount;
+      ledger.sink(r,'npcBuy',amount);
     } else {
       const it=inv.slots.find(it=>it.slot===b.readInt16BE(12));
       if(!it || it.id!==itemId || it.count<count || !valid(r,it.slot)) return true;
       // The client sells anything whose def has flag bit 1 (chunk-QG56HPWB V=1); without a price (bit 2,
       // or salePrice 0 — most original defs) it asks "Món này bán không được đồng nào. Bán cho chủ tiệm?"
       // and still sends C268. Refusing salePrice 0 here made nearly every original item unsellable.
-      if(!((d.flags??(d.salePrice?3:0))&1)){notice('Vật phẩm này không thể bán.');return true;}
+      if(!((d.flags??(salePriceOf(d)?3:0))&1)){notice('Vật phẩm này không thể bán.');return true;}
       // The client prices a bound item at half its salePrice and an unbound one in full (main.js shop sell).
-      amount=Math.floor((d.salePrice||0)*count*(it.bind?0.5:1));
+      amount=Math.floor(salePriceOf(d)*count*(it.bind?0.5:1));
       if(!Number.isSafeInteger(r.copper+amount)) return true;
       it.count-=count;inv.slots=inv.slots.filter(it=>it.count>0);r.copper+=amount;
+      ledger.source(r,'npcSell',amount);
     }
     save();snapshot(ws);self(ws);sheet(ws);
+    events.emit('item',ws,{action:id===267?'buy':'sell',item:itemId,count,source:'shop',copper:amount});
     send(ws,247,w=>w.u8(id===267?1:2).i32(itemId).i32(count).f64(amount));
     return true;
   }
@@ -521,7 +539,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
       const worn=slots.filter(it=>it.slot<100);
       const bag=slots.filter(it=>it.slot>=100).sort((a,b)=>a.id-b.id||a.slot-b.slot);
       const merged=[];
-      for(const it of bag) { let left=it.count;const limit=defById.get(it.id)?.stack||99; for(const old of merged) if(old.id===it.id && !!old.bind===!!it.bind && old.count<limit) { const n=Math.min(limit-old.count,left);old.count+=n;left-=n; } if(left) merged.push({...it,count:left}); }
+      for(const it of bag) { let left=it.count;const limit=defById.get(it.id)?.stack||99; for(const old of merged) if(old.id===it.id && !!old.bind===!!it.bind && old.count<limit && !hasOwnState(old) && !hasOwnState(it)) { const n=Math.min(limit-old.count,left);old.count+=n;left-=n; } if(left) merged.push({...it,count:left}); }
       inv.slots=[...worn,...merged.map((it,i)=>({...it,slot:100+i}))];
     } else if(!item || !valid(r,slot)) return true;
     else if(id===262) slots.splice(slots.indexOf(item),1);
@@ -538,7 +556,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
       if(!valid(r,target)||target===slot) return true;
       const other=slots.find(it=>it.slot===target);
       // Bound and unbound stacks never merge (see add()); a drag between them swaps instead.
-      if(other?.id===item.id && !!other.bind===!!item.bind) { const n=Math.min((defById.get(item.id)?.stack||99)-other.count,item.count);other.count+=n;item.count-=n; }
+      if(other?.id===item.id && !!other.bind===!!item.bind && !hasOwnState(other) && !hasOwnState(item)) { const n=Math.min((defById.get(item.id)?.stack||99)-other.count,item.count);other.count+=n;item.count-=n; }
       else { if(other) other.slot=slot; item.slot=target; }
     } else if(id===260) {
       const d=defById.get(item.id), count=b.readInt32BE(6);
@@ -600,8 +618,9 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
       self(ws);sheet(ws);resources?.(ws);
     }else if(type===DRUG_EXP){
       used=count;
-      const levels=gainExp?.(ws,value*used);
-      notice(`Nhận ${(value*used).toLocaleString('vi-VN')} EXP.${levels?` Đạt cấp ${r.level}!`:''}`);
+      const exp=require('./progression.cjs').pillExp(value,r.level)*used;
+      const levels=gainExp?.(ws,exp);
+      notice(`Nhận ${exp.toLocaleString('vi-VN')} EXP.${levels?` Đạt cấp ${r.level}!`:''}`);
     }else{
       r.zhenqi ||= {now:1000,max:1000000};     // same default as biguan/dugu/arena
       if(r.zhenqi.now>=r.zhenqi.max){notice('Chân khí đã đầy.');return true;}
@@ -624,7 +643,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
     }else{const it=m.gear.find(v=>v.slot===slot);if(!it)return 'Không tìm thấy trang bị thú.';let target;for(let i=100;i<100+inv.pages*30;i++)if(!inv.slots.some(v=>v.slot===i)){target=i;break;}if(target===undefined)return 'Túi đồ đã đầy.';m.gear=m.gear.filter(v=>v!==it);inv.slots.push({...it,slot:target});}
     return null;
   }
-  function mountBonuses(m){const out=Array(9).fill(0);for(const it of m.gear||[]){const d=defById.get(it.id);if(!d)continue;for(const [i,key]of [[0,'hp'],[1,'mp'],[2,'sp'],[3,'attack'],[4,'defence'],[5,'crit'],[6,'dodge'],[8,'moveSpeed'],[7,'attackSpeed']])out[i]+=d[key]||0;}return out;}
+  function mountBonuses(m){const out=Array(9).fill(0);for(const it of m.gear||[]){const d=defById.get(it.id);if(!d)continue;for(const [i,key]of [[0,'hp'],[1,'mp'],[2,'sp'],[3,'attack'],[4,'defence'],[5,'crit'],[6,'dodge'],[8,'moveSpeed'],[7,'attackSpeed']])out[i]+=d[key]||0;for(const o of it.opts||[]){const i=equipQuality.MOUNT_STAT[o.type];if(i!==undefined)out[i]+=o.val||0;}}return out;}
   // Trade, mail and stall move whole item instances between bags. Both helpers are all-or-nothing:
   // take() removes exact {slot,id,count} stacks from the bag, receive() places instances (a plain
   // stack merges like a purchase, one carrying its own state keeps a slot of its own). On failure
@@ -639,7 +658,16 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
       else if(ok)ok=add(r,d,it.count);
       if(!ok){inv.slots=before;return false;}}
     return true;}
-  return {init,login,qualities,held,shopNeed,sceneSeller,buyFromScene,handle,snapshot,body,wallet,bonuses,writeItem,mountGear,mountBonuses,take,receive,grant(r,id,count,bind=true){init(r);const d=defById.get(id);return !!d&&Number.isSafeInteger(count)&&count>0&&add(r,d,count,bind);}};
+  // C 260 (use an item from the bag): the event log records what was actually consumed, so a refused
+  // use or one that only opens a panel is not counted.
+  const count=(r,itemId)=>(r?.inventory?.slots||[]).reduce((n,it)=>n+(it.id===itemId?it.count:0),0);
+  function handleLogged(ws,id,b){
+    if(!events.enabled||id!==260||b.length!==10)return handle(ws,id,b);
+    const itemId=b.readInt32BE(0),before=count(ws.role,itemId),handled=handle(ws,id,b),used=before-count(ws.role,itemId);
+    if(used>0)events.emit('item',ws,{action:'use',item:itemId,count:used,source:'bag'});
+    return handled;
+  }
+  return {init,login,qualities,held,shopNeed,sceneSeller,buyFromScene,handle:handleLogged,snapshot,body,wallet,bonuses,writeItem,mountGear,mountBonuses,take,receive,grant(r,id,count,bind=true,mint=null){init(r);const d=defById.get(id);return !!d&&Number.isSafeInteger(count)&&count>0&&add(r,d,count,bind||isAlwaysBound(id),mint);}};
 };
 
 module.exports.itemDefinitions=defs;

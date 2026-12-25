@@ -22,9 +22,13 @@
 // Drop tables, rates, protection and despawn timers are LOCAL rules: server/data/drop-rules.json
 // holds the generic (rarity) pools; server/data/drop-tables.json holds the per-band and per-boss
 // pools layered on top. Both are documented as local in their own `source` string.
+const events = require('../monitoring/event-log.cjs');
+const ledger = require('../monitoring/economy.cjs');
 const rules = require('../../data/drop-rules.json');
 const tables = require('../../data/drop-tables.json');
+const equipQuality = require('./equip-quality.cjs');
 const MONEY = -1, FIRST_ID = 1_900_000_000, LAST_ID = 2_100_000_000;
+const RARE_COLOUR = 3;   // green and up
 const bossIds = (() => {
   const ids = new Set(require('../../../resolved-data/client-data/mobs.json').types?.['2'] || []);
   for (const [id, m] of Object.entries(require('../../../resolved-data/volamcm/monster-models.json'))) if (m.type === 2) ids.add(+id);
@@ -107,13 +111,26 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
       }
     }
     const money = tier.money;
+    let kept = out;
     if (money && random() < money.chance) {
       const coin = { itemId: MONEY, count: Math.max(1, Math.floor((money.base + money.perLevel * level) * money.multiplier * (0.5 + random()))),
         quality: 1, rare: false, category: 'money' };
-      if (money.chance >= 1 && tier.maxPerKill > 0) return [...out.slice(0, tier.maxPerKill - 1), coin];
-      out.push(coin);
+      if (money.chance >= 1 && tier.maxPerKill > 0) kept = [...out.slice(0, tier.maxPerKill - 1), coin];
+      else out.push(coin);
     }
-    return out.slice(0, tier.maxPerKill);
+    // Coloured only after the cap, so a drop that is cut rolls nothing.
+    return kept.slice(0, tier.maxPerKill).map(drop => colour(drop, boss));
+  }
+
+  // Equipment rolls its colour here (equip-quality.cjs; a catalog colour is the floor): the label shows
+  // it and `instance` carries it into the bag, so the ground and the bag always agree. Green and purple
+  // raise the rare-drop alert when they beat the catalog colour (LOCAL), so green-floor gear is no spam.
+  function colour(drop, boss) {
+    const def = defs.get(drop.itemId);
+    if (def?.kind !== 2) return drop;
+    const rolled = equipQuality.roll(def, { boss, random });
+    if (!rolled) return { ...drop, quality: equipQuality.catalogColour(def) || 1 };
+    return { ...drop, quality: rolled.quality, rare: drop.rare || (rolled.quality >= RARE_COLOUR && rolled.quality > equipQuality.floorOf(def)), instance: rolled.state };
   }
 
   // Tiles around the corpse, nearest first, that are walkable and free of other drops.
@@ -138,7 +155,7 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
     const t = now(), def = defs.get(drop.itemId);
     const item = { id, scene, place, x: at.x, y: at.y, itemId: drop.itemId, count: drop.count, quality: drop.quality, rare: drop.rare,
       category: category(drop.itemId, drop.category), owners: new Set(owners), protectUntil: t + rules.protectMs,
-      expires: t + rules.despawnMs, fresh: true,
+      expires: t + rules.despawnMs, fresh: true, instance: drop.instance,
       label: drop.itemId === MONEY ? drop.count + ' đồng' : (def?.name || String(drop.itemId)) + (drop.count > 1 ? ' x' + drop.count : '') };
     // Ground items share the AOI grid but have their own packets, so the entity carries them.
     item.entity = { id, scene, place, x: at.x, y: at.y, ground: item,
@@ -205,7 +222,9 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
     if (item.itemId === MONEY) {
       if (!Number.isSafeInteger((r.copper || 0) + item.count)) return 'Không thể nhận thêm đồng.';
       r.copper = (r.copper || 0) + item.count;
-    } else if (!grant(r, item.itemId, item.count)) return BAG_FULL;
+      ledger.source(r, 'monster', item.count);
+    } else if (!grant(r, item.itemId, item.count, item.instance ? () => item.instance : null)) return BAG_FULL;
+    events.emit('item', ws, { action: 'pickup', item: item.itemId, count: item.count, source: 'drop', money: item.itemId === MONEY });
     remove(item);
     picked(ws, item);
     send(ws, 244, w => w.i32(item.itemId).i32(item.count).u8(1));

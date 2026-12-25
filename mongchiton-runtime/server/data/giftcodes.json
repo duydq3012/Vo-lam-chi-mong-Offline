@@ -1,5 +1,5 @@
 {
-  "source": "LOCAL sample giftcodes. The giftcode protocol (CodeRedeem / S.Code / S.CodeDone) is decoded from the client (docs/PROTOCOL-WELFARE.md), but no code or reward was captured, so every code and its reward is a LOCAL rule. Codes are matched case-insensitively. `copper` is tiền đồng, `gold` is tpoint (role.wallet.gold), `items` use real catalog ids. Redemption is once per account.",
+  "source": "LOCAL sample giftcodes. The giftcode protocol (CodeRedeem / S.Code / S.CodeDone) is decoded from the client (docs/PROTOCOL-WELFARE.md), but no code or reward was captured, so every code and its reward is a LOCAL rule. Codes are matched case-insensitively. `copper` is tiền đồng, `gold` is tpoint, paid as bound tpoint (role.wallet.locked), `items` use real catalog ids and arrive bound. Redeeming needs economy.json giftcodeMinLevel. Redemption is once per account.",
   "codes": {
     "MONGCHITON": { "copper": 100000, "gold": 0, "items": [{ "id": 900001, "count": 20 }, { "id": 900002, "count": 20 }] },
     "TANTHU2026": { "copper": 50000, "gold": 100, "items": [{ "id": 2014, "count": 5 }, { "id": 2015, "count": 5 }] },

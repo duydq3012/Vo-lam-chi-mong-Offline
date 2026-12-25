@@ -1,0 +1,6 @@
+{
+  "source": "LOCAL rules. The colour of a newly dropped piece of equipment and how many extra attribute lines each colour carries. Only green = 4 lines comes from original data (\"trang bị Lục thêm 4 dòng thuộc tính\", resolved-data/client-data/prestige.json); every weight and the other line counts are this server's own balance. white/blue/green/purple are the client's colour bytes 1/2/3/4. normal and boss are relative weights (boss = monster type 2); chests use normal. A catalog colour is the floor: a roll below it lands on it, so the four fixed purple pieces never change and blue/green catalog gear can still roll higher. Line types and values are the Tẩy luyện ones (equip-upgrade.json reroll), scaled by the item's level. At most 7 lines: one per attribute type.",
+  "normal": { "white": 70, "blue": 22, "green": 7, "purple": 1 },
+  "boss": { "white": 30, "blue": 40, "green": 22, "purple": 8 },
+  "lines": { "white": 0, "blue": 2, "green": 4, "purple": 6 }
+}

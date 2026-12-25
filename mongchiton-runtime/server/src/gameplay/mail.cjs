@@ -8,7 +8,9 @@
 // Mail is delivered by the server (deliver/sendTo below), for instance the stall's returns and
 // sale notices. It lives on the recipient's role (`role.mail`), so it is saved with the character
 // in both JSON and MySQL mode and reaches offline players.
-const { reader } = require('./economy-wire.cjs');
+const { reader, writeRecord } = require('./economy-wire.cjs');
+const events = require('../monitoring/event-log.cjs');
+const ledger = require('../monitoring/economy.cjs');
 
 const C = { List: 2400, Read: 2401, Claim: 2402, ClaimAll: 2403, Delete: 2404, DeleteRead: 2405,
   ClaimItem: 2406, ReadAll: 2407, ClaimMany: 2408, DeleteMany: 2409 };
@@ -58,8 +60,12 @@ module.exports = function mail({ send, clients, roles, save, inventory, refresh 
       w.i32(m.id).u8(m.flags).str(m.from).str(m.title).str(m.body).u32(m.at).u32(m.exp)
         .f64(m.copper).i32(m.gold).i32(m.locked).f64(0).u8(m.got).u8(m.items.length);
       for (const it of m.items) w.i32(it.id).i32(it.count).u8(it.bind ? 1 : 0);
-      // zhenqi, per-item instances, per-item hours, then the claimed-lines bitmask.
-      w.i32(0).u8(0).u8(0).u16(m.gotLines);
+      // zhenqi, per-item instances, per-item hours, then the claimed-lines bitmask. An instance (u8 line,
+      // item record) lets the preview show a rolled piece's own colour and lines.
+      const own = m.items.map((it, line) => [line, it]).filter(([, it]) => it.quality != null || it.opts);
+      w.i32(0).u8(own.length);
+      for (const [line, it] of own) writeRecord(w.u8(line), it, 0);
+      w.u8(0).u16(m.gotLines);
     });
   }
   function result(ws, op, code, id = 0, done = 0, m = null) {
@@ -83,9 +89,13 @@ module.exports = function mail({ send, clients, roles, save, inventory, refresh 
     const after = [(r.copper || 0) + copper, (r.wallet.gold || 0) + gold, (r.wallet.locked || 0) + locked];
     if (!after.every(Number.isSafeInteger)) return CODE.MoneyFull;
     if (lines.length && !inventory.receive(r, lines.map(i => ({ ...m.items[i] })))) return CODE.BagFull;
-    for (const i of lines) m.gotLines |= 1 << i;
+    for (const i of lines) {
+      m.gotLines |= 1 << i;
+      events.emit('item', r, { action: 'grant', item: m.items[i].id, count: m.items[i].count, source: 'mail' });
+    }
     if (m.items.length && m.items.every((it, i) => m.gotLines >> i & 1)) m.got |= GOT.Items;
-    if (money) { [r.copper, r.wallet.gold, r.wallet.locked] = after; m.got |= GOT.Copper | GOT.Gold | GOT.Locked; m.got &= want(m) | GOT.Items; }
+    // Only the server writes mail (players have no compose op), so claimed copper is a gift.
+    if (money) { [r.copper, r.wallet.gold, r.wallet.locked] = after; ledger.source(r, 'gift', copper); m.got |= GOT.Copper | GOT.Gold | GOT.Locked; m.got &= want(m) | GOT.Items; }
     settle(m);
     return CODE.OK;
   }

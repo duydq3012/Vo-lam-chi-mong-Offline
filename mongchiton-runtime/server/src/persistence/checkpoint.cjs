@@ -23,7 +23,10 @@ class Checkpoint {
   async flush() {
     if (this.running) { await this.running; if (this.saved < this.revision) return this.flush(); return; }
     if (this.saved === this.revision) return;
+    // Optional timing hook: onSaved(totalMs, serializeMs) after a successful write.
+    const start = this.onSaved ? performance.now() : 0;
     const revision = this.revision, payload = JSON.stringify(this.snapshot());
+    const serialized = this.onSaved ? performance.now() : 0;
     this.running = (async () => {
       if (this.write) { await this.write(JSON.parse(payload)); this.saved = revision; this.lastError = null; return; }
       await fs.mkdir(path.dirname(this.file), { recursive: true });
@@ -37,7 +40,7 @@ class Checkpoint {
       }
       this.saved = revision; this.lastError = null;
     })();
-    try { await this.running; } catch (error) { this.lastError = error.code || 'save_failed'; throw error; }
+    try { await this.running; this.onSaved?.(performance.now() - start, serialized - start); } catch (error) { this.lastError = error.code || 'save_failed'; throw error; }
     finally { this.running = null; }
   }
   async close() { clearInterval(this.timer); await this.flush(); }

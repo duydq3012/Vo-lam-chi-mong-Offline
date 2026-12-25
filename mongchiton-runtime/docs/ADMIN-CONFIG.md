@@ -27,9 +27,100 @@ catalog, Đan Điền/Cảnh Giới tables) is not editable.
 
 | live | configs |
 |------|---------|
-| yes | drop-rules, drop-tables, squirrel, welfare, giftcodes, equip-upgrade, mount-rules |
+| yes | drop-rules, drop-tables, equip-quality, squirrel, welfare, giftcodes, equip-upgrade, mount-rules, economy, bot-market |
 | restart | instances, biguan-rules, feast-rules, kungfu-rules, pk-rules, solo-rules, voice-rules, amulet-rules, yuanpan, van-bao, luc-long, thien-phu, hon-hoan, party-change, local-shop-items, huashan |
 
+`equip-quality` (LOCAL) colours equipment when a monster or chest drops it; a catalog colour (level 1-20 gear blue, level 40 gear green) is the floor, so a roll below it lands on it and the weights mean the same at every level:
+relative weights `normal` / `boss` (white 70/30, blue 22/40, green 7/22, purple 1/8) and `lines`, the
+extra attribute lines per colour (white 0, blue 2, green 4, purple 6; only green = 4 is from the
+original; at most 7). Line types and values are the Tẩy luyện ones in `equip-upgrade`. Bought, quest,
+giftcode and admin-given items stay at catalog colour. The `drop-rules` simulator shows the colour
+shares and sample pieces.
+
+## Economy: tax and the "Kinh tế" page (LOCAL)
+
+`economy` holds `stallTax` and `tradeTax` (0–1, default 0.05), the alert thresholds
+`alerts.hourlyGainCopper` and `alerts.transferCopper` (0 turns an alert off) and
+`botAccountPrefixes` (an account named prefix + at least 3 digits is flagged as a load-test bot).
+Edits apply at once.
+
+- Tax is `floor(amount × rate)`, so at 5% a payment under 20 copper is free.
+- Stall: the buyer pays the listed price, the seller gets the price minus tax and is told by a notice
+  (online) or in the sale mail (offline). The stall's sale log still shows the listed price.
+- Trade: offered copper arrives minus tax; the receiver gets a notice.
+- Only copper is taxed, not tpoint. Mail has no player-to-player copper (the client cannot compose
+  mail), so there is no mail tax. Wedding red packets (lì xì) are player-to-player copper too: they
+  are counted on the page but **not** taxed.
+
+The ledger (`server/src/monitoring/economy.cjs`) is always on and independent of `EVENT_LOG`. It
+buckets copper created (by source), destroyed (by sink, tax included) and moved between players per
+server-local day, keeps 30 days and writes `economy-ledger.json` next to the state file every
+30 seconds and at shutdown (include it in backups; a hard kill loses up to 30 seconds). Holdings are
+bag plus depot copper; guild funds are never paid back out, so donating to one counts as destroyed. A
+change that no code path reports is booked as `other` by comparing holdings. The hourly-gain list is
+kept in memory only and starts empty after a restart; copper granted from the admin panel is not
+counted in it.
+
+## Economy: item rules (LOCAL)
+
+Also in `economy`, applied at once:
+
+- `salePriceOverrides` (`{ "<item id>": copper }`): NPC sale price of one unbound unit, replacing the
+  catalog's; a bound unit sells for half. Default: Đĩnh Sắt (9318) at 50,000 (catalog: 1,760,000).
+  NPC selling, Trợ Chiến auto-sell, the item definition sent to the client and the "nhận được N vạn
+  đồng" description use it. An online client keeps the old definition until it logs in again.
+- `giftcodeMinLevel` (20; 0 = no limit): character level needed to redeem a giftcode.
+- `maxItemStat` (1,000,000): equipment whose attack, defence, hp, mp, sp, crit or dodge reaches it is
+  broken test gear. Admin give-item and gear sets, bot seeding, giftcode redemption and saving the
+  giftcodes, welfare, squirrel or yuanpan configs refuse it.
+
+Fixed rules (`server/src/gameplay/item-rules.cjs` and the reward modules):
+
+- Đĩnh Sắt handed out by the server (rewards, drops, admin and bot grants) is always bound. A mall
+  purchase with tradable tpoint and pieces already in saved bags stay as they are.
+- Giftcode, welfare (check-in, online box and gifts, login days, năng động chests, newbie mails) and
+  achievement rewards are bound. Giftcode tpoint is paid as bound tpoint (`wallet.locked`), which
+  only the mall's bound-tpoint tab spends.
+
+The "Kinh tế" page lists every time a character receives Đĩnh Sắt or tpoint from another player
+through trade or a stall (who, from whom, how much, when; the last 100, kept in the ledger file).
+Players cannot send each other mail, so mail has no such entry.
+
+An `economy` override saved before a key existed takes the default for that key.
+
+## Bots and the "Bot" page (LOCAL)
+
+The page manages the load-test bots (accounts matching `economy.botAccountPrefixes`, see
+docs/LOAD-TEST.md). Nothing about it reaches players.
+
+`bot-market` is the plan the bots poll: `paused`, `maxListingsPerBot` (default 8) and `items`, each
+`{ id, target, price, maxPerBot }`: `target` listings of the item to keep on the market over all bots,
+`price` in copper per unit (at least 1), `maxPerBot` listings per bot (default 2). Ids must be in the
+item catalog and unique; all numbers are whole and not negative. There is no tpoint price: bots sell
+for copper only. Edits apply at once.
+
+- **Seed** grants `count` units (at most 10,000), unbound, split over `bots` random bots (default
+  `min(count, 5)`), online ones first; a bot whose bag cannot take its share is skipped. `quality`
+  (equipment only: 1 white, 2 blue, 3 green, 4 purple) sets the piece's colour and rolls that colour's
+  extra lines from `equip-quality`. The ledger counts the units under `days[].items.seed`.
+- **Recall** takes bot stall rows off the market (all, or one item's). Stock returns to the bag, or by
+  mail when the bag is full. Bots list again unless the plan is paused or no longer asks for the item.
+- **Sold to players** counts units real players bought from bot stalls: today (`days[].botSales` in the
+  ledger) and a running total.
+
+## Leveling pace (LOCAL)
+
+`leveling` (`server/data/leveling.json`) sets how fast characters level. No level EXP table was captured from the original game, so the curve is derived from a play-time target: with the defaults a player who grinds monsters of their own level reaches level 120 after 30 days of 6 hours (180 hours) and level 200 after about 93 days.
+
+- `pace.targetLevel`, `pace.days`, `pace.hoursPerDay`: the target. Cumulative hours to level L are `days × hoursPerDay × ((L-1)/(targetLevel-1))^shape`.
+- `pace.shape`: how back-loaded the curve is (higher = faster early levels, slower late ones).
+- `pace.killsPerHour`, `pace.monsterShare`: one hour at level L is worth `killsPerHour` kills of a level-L monster (EXP `35 + 15 × L`), divided by the share of EXP that comes from monsters.
+- `questCapMinutes`: one quest pays at most this many minutes of grinding at the quest's level. The publisher quest table gives up to 200,000,000 EXP; uncapped, one quest jumped a character to level 200.
+- `pillCapMinutes`: one EXP pill (Tu Đơn, Hộp Kinh Nghiệm, Lệnh Ân Sư) pays at most this many minutes of grinding at the user's level. Their catalog values (10,000 to 1,000,000,000) were made for the original curve; quest rewards alone held more pill EXP than the whole curve to level 40.
+- `sourceMultiplier`: scales EXP per source: `monster`, `quest`, `activity` (dungeons, arena, events), `afk` (Bế Quan, Hoa Sơn), `feast`, `mentor`, `pill` (EXP pills) and `other`.
+- `maxLevel` stays 200.
+
+The editor has a "Xem trước tiến độ" button (`POST /admin-api/config/leveling/simulate` with `{ pace }`): hours, days, EXP and kills for milestone levels under the pace being edited, nothing saved. Edits apply live; characters keep their level and EXP.
 ## Validation (`server/src/config/validate.cjs`)
 
 A value must keep the default's shape and top-level keys. Generic rules over the whole tree: reward
@@ -44,6 +135,10 @@ Item `name` fields are refreshed from the catalog on save.
 
 | method | route | |
 |--------|-------|--|
+| GET | `economy` | `days` (newest first), `totals`, `top` (20 richest), `stall` (average listed price per piece), `tax`, `alerts` |
+| GET | `bots` | `bots` (bag, stall), `items` (held, listed, `averagePrice`, `soldToday`, `soldTotal`), `totals` |
+| POST | `bots/seed` `{itemId, count, quality?, bots?}` | hand stock to bots; returns `given` and `missing` |
+| POST | `bots/recall` `{itemId?}` | take bot stall rows off the market; returns `rows`, `mailed`, `from` |
 | GET | `config` | list with `overridden`, `live`, last change |
 | GET | `config/:name` | `value`, `defaults`, `history`; giftcodes add `usage` |
 | POST | `config/:name` `{value}` | validate, save, apply; 400 with `errors` |

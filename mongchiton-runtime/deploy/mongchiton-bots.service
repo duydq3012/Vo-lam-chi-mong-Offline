@@ -1,0 +1,35 @@
+# systemd unit for the bot players (docs/LOAD-TEST.md, "Bots", live mode).
+# A template: replace __BOTS_USER__ with the account that runs the bots and __BOTS_DIR__ with the
+# absolute path of mongchiton-runtime in that account's checkout.
+
+[Unit]
+Description=Mong Chi Ton bot players
+After=network-online.target mongchiton.service
+Wants=network-online.target mongchiton.service
+
+[Service]
+Type=simple
+User=__BOTS_USER__
+WorkingDirectory=__BOTS_DIR__
+ExecStart=/usr/bin/node server/loadtest/run.cjs --live --base http://127.0.0.1:3100 --count 40 --prefix ltbot --seed 1 --out loadtest-logs/live
+# LOADTEST_PASSWORD and LOADTEST_KEY, see mongchiton-bots.env.example.
+EnvironmentFile=/etc/mongchiton-bots.env
+Environment=NODE_ENV=production
+
+# SIGTERM logs every bot out before exiting.
+KillSignal=SIGTERM
+TimeoutStopSec=60
+Restart=always
+RestartSec=10
+
+# The game server comes first.
+Nice=10
+CPUWeight=20
+MemoryMax=1G
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

@@ -1,12 +1,14 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {Writer}=require('../src/network/codec.cjs');
 const original=require('../../resolved-data/original-mall.json');
+// A LOCAL sale-price override (economy.json) rewrites the sell-value sentence of that item's description only.
+const {saleDesc}=require('../src/gameplay/item-rules.cjs');
 function setup(role={}){const packets=[],ws={role},inv=require('../src/gameplay/inventory.cjs')({send:(_,id,fn)=>{const w=new Writer();fn(w);packets.push({id,b:w.bytes()});},save:()=>{},self:()=>{},sheet:()=>{}});inv.init(role);const call=(id,fn)=>{const w=new Writer();fn(w);inv.handle(ws,id,w.bytes());};return {ws,inv,packets,call};}
 test('all catalog rows preserve original IDs, order, prices, promotion flags, icons and descriptions byte-for-byte',()=>{
  const {call,packets}=setup();
  for(const tab of original.tabs){
   call(840,w=>w.u8(tab.tab).u32(0));const w=new Writer();w.u8(tab.tab).u32(tab.hash).u8(1).u16(tab.rows.length);
-  for(const r of tab.rows)w.i32(r.id).i32(r.itemId).i32(r.price).i32(r.origin).u8(+r.hot).u8(+r.off).str(r.name).i32(r.iconBig).str(r.effect).str(r.desc);
+  for(const r of tab.rows)w.i32(r.id).i32(r.itemId).i32(r.price).i32(r.origin).u8(+r.hot).u8(+r.off).str(r.name).i32(r.iconBig).str(r.effect).str(saleDesc(r.itemId,r.desc));
   assert.deepEqual(packets.filter(p=>p.id===851).at(-1).b,w.bytes());
  }
  assert.equal(original.items.length,70);assert.equal(original.tabs.reduce((n,t)=>n+t.rows.length,0),74);

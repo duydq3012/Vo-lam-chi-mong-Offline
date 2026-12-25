@@ -14,6 +14,11 @@
 // be bought from an offline seller, whose money is credited directly. The price is the whole
 // stack's, in đồng and/or tpoint.
 const { reader, writeRecord, itemName, fold } = require('./economy-wire.cjs');
+const events = require('../monitoring/event-log.cjs');
+const defaultLedger = require('../monitoring/economy.cjs');
+const { IRON_ID } = require('./item-rules.cjs');
+const { isBot } = require('../monitoring/bot-accounts.cjs');
+const rules = require('../../data/economy.json');   // LOCAL: stallTax, read at call time (admin edits apply live)
 
 const C = { List: 2120, Remove: 2121, Name: 2122, View: 2123, Buy: 2124, Market: 2125 };
 const S = { Mine: 2140, View: 2141, Market: 2142, Sold: 2143 };
@@ -24,7 +29,7 @@ const SWEEP_MS = 30000;
 const EXPAND_ITEM = 991401;          // Bùa Mở Quầy, main.js stall module `Se`
 const ids = new Set(Object.values(C));
 
-module.exports = function stall({ send, clients, roles, save, inventory, mail, refresh = () => {}, now = Date.now }) {
+module.exports = function stall({ send, clients, roles, save, inventory, mail, refresh = () => {}, now = Date.now, ledger = defaultLedger }) {
   const notice = (ws, text) => send(ws, 112, w => w.u8(1).str(text));
   const online = r => [...clients].find(p => p.role === r);
   function state(r) {
@@ -35,12 +40,18 @@ module.exports = function stall({ send, clients, roles, save, inventory, mail, r
     w.u8(s.rows.length);
     for (const row of s.rows) writeRecord(w, row.item, row.slot).i32(row.copper).i32(row.gold).u32(row.lot);
   }
+  // The client's stall panels draw a row from the item's S240 definition and never ask for a missing
+  // one, and the login S240 has the core catalog only: a listed publisher item (no longer in the bag
+  // after a relog, or never held by the buyer) would show as "Vật phẩm <id>" with no icon.
+  const defsFor = (ws, s) => inventory.held(ws, s.rows.map(row => row.item));
   function mine(ws) {
     const s = state(ws.role);
+    defsFor(ws, s);
     send(ws, S.Mine, w => { w.str(s.name); rows(w, s); w.u8(s.open); });
   }
   function view(ws, owner) {
     const s = state(owner);
+    defsFor(ws, s);
     send(ws, S.View, w => { w.i32(owner.id).str(owner.name).u16(owner.level || 1).str(s.name); rows(w, s); });
   }
   function sold(ws, entry) {
@@ -74,6 +85,27 @@ module.exports = function stall({ send, clients, roles, save, inventory, mail, r
       const ws = online(r);
       if (ws) mine(ws);
     }
+  }
+
+  // Operator recall (admin bot panel): takes rows off the market, all or one item's. Stock goes back
+  // to the bag, or by mail when the bag cannot take it. Returns what moved.
+  function recall(r, itemId) {
+    const s = r.stall, out = [];
+    const picked = s?.rows.filter(row => itemId === undefined || row.item.id === itemId) || [];
+    for (const row of picked) {
+      const { slot, ...item } = row.item;
+      const bagged = inventory.receive(r, [item]);
+      if (!bagged) mail.deliver(r, { from: 'Gian hàng', title: 'Hàng bày bán được trả lại',
+        body: `Món hàng [${itemName(item.id)}] x${item.count} được gỡ khỏi gian hàng và gửi trả lại.`, items: [item] });
+      s.rows = s.rows.filter(v => v !== row);
+      out.push({ id: item.id, count: item.count, via: bagged ? 'bag' : 'mail' });
+    }
+    if (out.length) {
+      save();
+      const ws = online(r);
+      if (ws) { inventory.snapshot(ws); mine(ws); }
+    }
+    return out;
   }
 
   function list(ws, slot, copper, gold) {
@@ -117,13 +149,20 @@ module.exports = function stall({ send, clients, roles, save, inventory, mail, r
     r.wallet ??= { gold: 0, locked: 0 }; owner.wallet ??= { gold: 0, locked: 0 };
     if ((r.copper || 0) < row.copper) return notice(ws, 'Không đủ đồng.');
     if ((r.wallet.gold || 0) < row.gold) return notice(ws, 'Không đủ tpoint.');
-    const copper = (owner.copper || 0) + row.copper, gold = (owner.wallet.gold || 0) + row.gold;
+    // LOCAL: the seller pays the stall tax out of the copper price; tpoint is not taxed.
+    const tax = defaultLedger.taxOf(row.copper, rules.stallTax), net = row.copper - tax;
+    const copper = (owner.copper || 0) + net, gold = (owner.wallet.gold || 0) + row.gold;
     if (!Number.isSafeInteger(copper) || !Number.isSafeInteger(gold)) return notice(ws, 'Người bán không thể nhận thêm tiền.');
     const { slot, ...item } = row.item;
     if (!inventory.receive(r, [item])) return notice(ws, 'Túi đồ không đủ chỗ.');
     s.rows = s.rows.filter(v => v !== row);
     r.copper -= row.copper; r.wallet.gold -= row.gold;
     owner.copper = copper; owner.wallet.gold = gold;
+    ledger.transfer('stall', r, owner, row.copper, tax);
+    ledger.received?.('stall', owner, r, { iron: item.id === IRON_ID ? item.count : 0 });
+    ledger.received?.('stall', r, owner, { tpoint: row.gold });
+    if (isBot(owner) && !isBot(r)) ledger.botSale?.(item.id, item.count);
+    const taxed = tax ? ` (đã trừ thuế ${defaultLedger.percent(rules.stallTax)}: ${tax} đồng)` : '';
     const entry = { at: now(), buyer: r.name, item: itemName(item.id), copper: row.copper, gold: row.gold };
     s.log.push(entry);
     if (s.log.length > LOG_MAX) s.log.splice(0, s.log.length - LOG_MAX);
@@ -131,10 +170,15 @@ module.exports = function stall({ send, clients, roles, save, inventory, mail, r
     inventory.snapshot(ws); inventory.wallet(ws); refresh(ws);
     view(ws, owner);
     notice(ws, `Đã mua [${entry.item}] x${item.count}.`);
+    events.emit('item', ws, { action: 'buy', item: item.id, count: item.count, source: 'stall', seller: owner.id, copper: row.copper, tpoint: row.gold });
+    events.emit('item', owner, { action: 'sell', item: item.id, count: item.count, source: 'stall', buyer: r.id, copper: row.copper, tpoint: row.gold });
     const seller = online(owner);
-    if (seller) { mine(seller); sold(seller, entry); inventory.wallet(seller); refresh(seller); }
-    else mail.deliver(owner, { from: 'Gian hàng', title: 'Hàng đã bán',
-      body: `${r.name} mua [${entry.item}] x${item.count}, bạn nhận được ${row.copper} đồng và ${row.gold} tpoint.` });
+    // The sale log shows the listed price; the notice (or mail) says what arrived after tax.
+    if (seller) {
+      mine(seller); sold(seller, entry); inventory.wallet(seller); refresh(seller);
+      if (tax) notice(seller, `${r.name} mua [${entry.item}] x${item.count}, bạn nhận ${net} đồng${taxed}.`);
+    } else mail.deliver(owner, { from: 'Gian hàng', title: 'Hàng đã bán',
+      body: `${r.name} mua [${entry.item}] x${item.count}, bạn nhận được ${net} đồng và ${row.gold} tpoint${taxed}.` });
   }
   function market(ws, n, kind, key) {
     const k = fold(key.slice(0, KEY_MAX));
@@ -197,6 +241,6 @@ module.exports = function stall({ send, clients, roles, save, inventory, mail, r
     return true;
   }
 
-  return { handle, login, tick: () => sweep(), sweep, state };
+  return { handle, login, tick: () => sweep(), sweep, state, recall };
 };
 Object.assign(module.exports, { C, S, KIND, OPEN, OPEN_MAX, LISTING_MS, EXPAND_ITEM });

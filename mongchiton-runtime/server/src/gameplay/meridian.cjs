@@ -1,4 +1,5 @@
 const cfg = require("../../data/meridian.json");
+const ledger = require("../monitoring/economy.cjs");
 const branches = [0, 1].map((t) =>
   Array.from({ length: 8 }, (_, i) => {
     const nodes = cfg.nodes.filter((n) => n.tier === t && n.branch === i + 1);
@@ -149,6 +150,7 @@ module.exports = function createMeridian({
         );
     r.zhenqi.now -= qiCost;
     r.copper -= coins;
+    ledger.sink(r, "upgrade", coins);
     for (const [id, count] of need) {
       let left = count;
       for (const it of slots)

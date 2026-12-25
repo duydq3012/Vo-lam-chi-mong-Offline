@@ -368,6 +368,370 @@
     "note": "A type-2 boss rolls these in addition to the generic pools and its band pools. Items are gated by the boss level so a low boss cannot pull a cấp-40 material. Rates stay modest; the kill is still capped at boss.maxPerKill in drop-rules.json.",
     "bonus": [
       {
+        "name": "skill-books",
+        "category": "other",
+        "note": "LOCAL: Bí kíp võ công. The skill books that no shop, quest or other source gives (the skill table names each book, server/data/skills.json `book`), so a type-2 boss is where they come from. A book drops from bosses from 5 levels below the level that learns it up to 30 above, so a low boss never drops a level-65 tuyệt học and a high one is not flooded with starter books. Guild skills (tab 4) still need the guild contribution to learn.",
+        "chance": 0,
+        "bossChance": 0.2,
+        "bossRolls": 1,
+        "quality": 3,
+        "rare": true,
+        "items": [
+          {
+            "id": 52001,
+            "name": "Hấp Tinh Đại Pháp",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 16,
+            "maxLevel": 51
+          },
+          {
+            "id": 52002,
+            "name": "Hóa Công Đại Pháp",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 23,
+            "maxLevel": 58
+          },
+          {
+            "id": 52003,
+            "name": "Miên Cốt Đại Pháp",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 30,
+            "maxLevel": 65
+          },
+          {
+            "id": 52004,
+            "name": "Thoát Bào Liệt Giáp",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 37,
+            "maxLevel": 72
+          },
+          {
+            "id": 52005,
+            "name": "Bạch Thủ Cách Nhẫn",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 44,
+            "maxLevel": 79
+          },
+          {
+            "id": 53008,
+            "name": "Đại Kim Cang Lực",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 6,
+            "maxLevel": 41
+          },
+          {
+            "id": 53009,
+            "name": "Tu Di Sơn Lực",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 16,
+            "maxLevel": 51
+          },
+          {
+            "id": 53010,
+            "name": "Điểm Huyệt Tiệt Mạch",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 12,
+            "maxLevel": 47
+          },
+          {
+            "id": 53011,
+            "name": "Bế Quan Phong Huyệt",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 22,
+            "maxLevel": 57
+          },
+          {
+            "id": 53012,
+            "name": "Ngũ Độc Kỳ Kinh",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 19,
+            "maxLevel": 54
+          },
+          {
+            "id": 53013,
+            "name": "Đường Môn Dược Ký",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 29,
+            "maxLevel": 64
+          },
+          {
+            "id": 53014,
+            "name": "Li Hợp Quyết",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 33,
+            "maxLevel": 68
+          },
+          {
+            "id": 53015,
+            "name": "Lưỡng Nghi Quyết",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 40,
+            "maxLevel": 75
+          },
+          {
+            "id": 53016,
+            "name": "Cố Bản Bồi Nguyên",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 26,
+            "maxLevel": 61
+          },
+          {
+            "id": 53017,
+            "name": "Giáp Cốt Công",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 47,
+            "maxLevel": 82
+          },
+          {
+            "id": 53018,
+            "name": "Ôn Nhẫn Quyết",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 54,
+            "maxLevel": 89
+          },
+          {
+            "id": 53019,
+            "name": "Thác Cốt Phân Cân",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 51,
+            "maxLevel": 86
+          },
+          {
+            "id": 53020,
+            "name": "Cự Linh Tâm Quyết",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 61,
+            "maxLevel": 96
+          },
+          {
+            "id": 53021,
+            "name": "Sư Tử Hống",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 58,
+            "maxLevel": 93
+          },
+          {
+            "id": 53022,
+            "name": "Như Phong Tự Bế",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 68,
+            "maxLevel": 103
+          },
+          {
+            "id": 53023,
+            "name": "Thiên Hoan Chưởng",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 65,
+            "maxLevel": 100
+          },
+          {
+            "id": 53024,
+            "name": "Thính Thanh Biện Vị",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 70,
+            "maxLevel": 105
+          },
+          {
+            "id": 53025,
+            "name": "Thất Sát Chưởng",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 72,
+            "maxLevel": 107
+          },
+          {
+            "id": 53026,
+            "name": "Chiến Tâm Quyết",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 77,
+            "maxLevel": 112
+          },
+          {
+            "id": 58001,
+            "name": "\"Phá Huyết Cuồng Sát\"",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 60,
+            "maxLevel": 95
+          },
+          {
+            "id": 58002,
+            "name": "\"Ngưng Huyết Li Hồn\"",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 60,
+            "maxLevel": 95
+          },
+          {
+            "id": 58003,
+            "name": "\"Tả Hữu Hỗ Bác\"",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 60,
+            "maxLevel": 95
+          },
+          {
+            "id": 58004,
+            "name": "\"Đạn Chỉ Thần Thông\"",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 60,
+            "maxLevel": 95
+          },
+          {
+            "id": 58005,
+            "name": "\"Càn Khôn Đại Na Di\"",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 60,
+            "maxLevel": 95
+          },
+          {
+            "id": 58006,
+            "name": "\"Ám Nhiên Tiêu Hồn Chưởng\"",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 60,
+            "maxLevel": 95
+          },
+          {
+            "id": 58007,
+            "name": "\"Lăng Ba Vi Bộ\"",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 60,
+            "maxLevel": 95
+          },
+          {
+            "id": 58008,
+            "name": "\"Long Tượng Bát Nhã Công\"",
+            "weight": 1,
+            "count": [
+              1,
+              1
+            ],
+            "minLevel": 60,
+            "maxLevel": 95
+          }
+        ]
+      },
+      {
         "category": "material",
         "chance": 0,
         "bossChance": 0.5,

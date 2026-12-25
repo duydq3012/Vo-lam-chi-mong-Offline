@@ -4,6 +4,7 @@
 // See docs/PROTOCOL-KET-HON.md. Balance data is resolved-data/client-data/wedding.json.
 const data = require('../../../resolved-data/client-data/wedding.json');
 const progression = require('./progression.cjs');
+const ledger = require('../monitoring/economy.cjs');
 
 // Client -> server.
 const C = { Propose: 880, ShopList: 882, Buy: 884, Send: 885, Answer: 887, Refresh: 889,
@@ -212,6 +213,7 @@ module.exports = function ({ send, clients, roles, save, scenes = new Map(), sta
       if ((r.copper || 0) < j.price) return notice(ws, 'Không đủ đồng.'), true;
       if (!grant(r, j.id, 1)) return notice(ws, 'Túi đồ đã đầy.'), true;
       r.copper -= j.price;
+      ledger.sink(r, 'social', j.price);
       save(); changed(ws);
     }
     else if (id === C.Send) {
@@ -322,6 +324,7 @@ module.exports = function ({ send, clients, roles, save, scenes = new Map(), sta
         if (!m.spouse) return notice(ws, 'Chưa có phối ngẫu.'), true;
         if ((r.copper || 0) < DIVORCE_FEE) return notice(ws, 'Không đủ đồng.'), true;
         r.copper -= DIVORCE_FEE;
+        ledger.sink(r, 'social', DIVORCE_FEE);
         divorce(r);
       }
       else if (op === 2) {

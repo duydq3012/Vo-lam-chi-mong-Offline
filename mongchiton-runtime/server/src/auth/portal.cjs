@@ -47,18 +47,19 @@ function createPortal({ accounts, sessions, remember, tickets, server, roles, no
     return ok(body);
   }
 
-  async function register(b, ip) {
+  // `unlimited` (a request carrying the load-test key) neither checks nor feeds the rate limiters.
+  async function register(b, ip, unlimited) {
     const name = A.normalizeName(b.account);
     if (!A.validName(name)) return fail(400, 'Tên tài khoản phải dài 4–32 ký tự, chỉ gồm chữ thường không dấu, số và dấu gạch dưới.');
     if (!A.validPassword(b.password)) return fail(400, `Mật khẩu phải dài ${A.PASSWORD_MIN}–${A.PASSWORD_MAX} ký tự.`);
     if (b.password.toLowerCase().includes(name)) return fail(400, 'Mật khẩu không được chứa tên tài khoản.');
-    const wait = registerByIp.blocked(ip);
+    const wait = unlimited ? 0 : registerByIp.blocked(ip);
     if (wait) return { ...fail(429, `Bạn đã đăng ký quá nhiều lần. Hãy thử lại sau ${Math.ceil(wait / 60)} phút.`), retryAfter: wait };
     // Names that already own characters belong to someone, even without a password row.
     if (ownsRoles(name) || await accounts.get(name)) return fail(409, 'Tên tài khoản đã có người dùng.');
     const created = await accounts.create({ name, passwordHash: await A.hashPassword(b.password), createdIp: ip });
     if (!created) return fail(409, 'Tên tài khoản đã có người dùng.');
-    registerByIp.hit(ip);
+    if (!unlimited) registerByIp.hit(ip);
     return ok({ account: { name } });
   }
 
@@ -66,7 +67,7 @@ function createPortal({ accounts, sessions, remember, tickets, server, roles, no
   const LOCKED = 'Tài khoản đã bị khóa. Hãy liên hệ quản trị viên.';
   const locked = account => !!account?.lockedAt;
 
-  async function login(b, ip) {
+  async function login(b, ip, unlimited) {
     const name = A.normalizeName(b.account);
     if (typeof b.token === 'string') {
       const owner = await remember.get(b.token), account = name ? await accounts.get(name) : null;
@@ -76,12 +77,12 @@ function createPortal({ accounts, sessions, remember, tickets, server, roles, no
     }
     if (!name) return fail(400, 'Vui lòng nhập tài khoản.');
     if (typeof b.password !== 'string' || !b.password) return fail(400, 'Vui lòng nhập mật khẩu.');
-    const key = name + '|' + ip, wait = Math.max(loginByAccount.blocked(key), loginByIp.blocked(ip));
+    const key = name + '|' + ip, wait = unlimited ? 0 : Math.max(loginByAccount.blocked(key), loginByIp.blocked(ip));
     if (wait) return limited(wait);
     const account = A.validName(name) && b.password.length <= A.PASSWORD_MAX ? await accounts.get(name) : null;
     const good = account ? await A.verifyPassword(b.password, account.passwordHash) : (await A.burn(b.password), false);
     if (!good) {
-      loginByAccount.hit(key); loginByIp.hit(ip);
+      if (!unlimited) { loginByAccount.hit(key); loginByIp.hit(ip); }
       if (!account && ownsRoles(name)) return fail(401, 'Tài khoản này chưa đặt mật khẩu. Hãy liên hệ quản trị viên.');
       return fail(401, 'Sai tài khoản hoặc mật khẩu.');
     }
@@ -96,9 +97,9 @@ function createPortal({ accounts, sessions, remember, tickets, server, roles, no
   // http is the game API base the client uses to redeem the ticket (S.loginTicket).
   const view = origin => origin ? { ...server, http: origin, page: origin + (server.game || '/choi/') } : server;
 
-  async function handle(route, method, b, token, ip, origin) {
-    if (route === 'register' && method === 'POST') return register(b, ip);
-    if (route === 'login' && method === 'POST') return login(b, ip);
+  async function handle(route, method, b, token, ip, origin, unlimited = false) {
+    if (route === 'register' && method === 'POST') return register(b, ip, unlimited);
+    if (route === 'login' && method === 'POST') return login(b, ip, unlimited);
     if (route === 'forget' && method === 'POST') { if (typeof b.token === 'string') await remember.delete(b.token); return ok({}); }
     if (route === 'resolve' && method === 'POST') {
       // The game page asks which server a ticket belongs to before redeeming it; this does not consume it.
@@ -116,9 +117,9 @@ function createPortal({ accounts, sessions, remember, tickets, server, roles, no
     }
     if (route === 'ticket' && method === 'POST') {
       if (b.server !== undefined && Number(b.server) !== server.id) return fail(404, 'Máy chủ không tồn tại.');
-      const wait = ticketByAccount.blocked(name);
+      const wait = unlimited ? 0 : ticketByAccount.blocked(name);
       if (wait) return { ...fail(429, 'Bạn thao tác quá nhanh, hãy thử lại sau.'), retryAfter: wait };
-      ticketByAccount.hit(name);
+      if (!unlimited) ticketByAccount.hit(name);
       const ticket = newTicket();
       await tickets.set(ticket, name);
       return ok({ ticket, server: view(origin) });
