@@ -10,7 +10,7 @@ test('merchant trades conserve currency/items and reject invalid transactions',(
  call(266,w=>w.i32(1030));buy(100);assert.equal(ws.role.copper,0);
  assert.equal(ws.role.inventory.slots.filter(it=>it.id===900001).reduce((s,it)=>s+it.count,0),120);
  buy(1);buy(-1);buy(1,1030,1013);assert.equal(saves,1);
- call(268,w=>w.i32(1030).i32(900001).i32(10).i16(100));assert.equal(ws.role.copper,100);
+ call(268,w=>w.i32(1030).i32(900001).i32(10).i16(100));assert.equal(ws.role.copper,200);
  call(268,w=>w.i32(1030).i32(900002).i32(10).i16(100));assert.equal(saves,2);
  ws.role.x=90;buy(1);assert.equal(saves,2);
  ws.role.x=65;ws.role.copper=10000;

@@ -196,6 +196,28 @@ test("ClaimDouble without the token is refused and leaves everything untouched",
   assert.equal(h.count(DOUBLE_ITEM), 5); // nothing spent
 });
 
+test("a one-hour Chân Khí pill boosts only the accrued hour it overlaps, not all 12h", () => {
+  const h = harness({
+    startAt: T - MAX_SECONDS * 1000,
+    slots: [{ slot: 100, id: DOUBLE_ITEM, count: 1 }],
+  });
+  // Pill drunk just before claiming: its window [T - 1min, T + 59min] overlaps one minute.
+  h.role.combat = { effects: { 1102: { id: 1102, until: T + 59 * 60000, duration: 3600000 } } };
+  h.m.handle(h.ws, C_ACT, byte(OP.ClaimDouble));
+  const want = (Math.floor((MAX_SECONDS * ZHENQI_PER_HOUR) / 3600) + Math.floor((60 * ZHENQI_PER_HOUR) / 3600)) * DOUBLE_MULT;
+  assert.equal(h.result().zhenqi, want);
+  // A pill whose whole hour fell inside the accrual doubles exactly that hour.
+  const full = harness({ startAt: T - MAX_SECONDS * 1000 });
+  full.role.combat = { effects: { 1102: { id: 1102, until: T - 3600000, duration: 3600000 } } };
+  full.m.handle(full.ws, C_ACT, byte(OP.Claim));
+  assert.equal(full.result().zhenqi, Math.floor((MAX_SECONDS * ZHENQI_PER_HOUR) / 3600) + Math.floor((3600 * ZHENQI_PER_HOUR) / 3600));
+  // A pill that ran out before the accrual started adds nothing.
+  const old = harness({ startAt: T - 3600 * 1000 });
+  old.role.combat = { effects: { 1102: { id: 1102, until: T - 7200 * 1000, duration: 3600000 } } };
+  old.m.handle(old.ws, C_ACT, byte(OP.Claim));
+  assert.equal(old.result().zhenqi, Math.floor((3600 * ZHENQI_PER_HOUR) / 3600));
+});
+
 test("an unknown op is refused", () => {
   const h = harness({ startAt: T - 3600 * 1000 });
   h.m.handle(h.ws, C_ACT, byte(9));

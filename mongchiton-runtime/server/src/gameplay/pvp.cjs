@@ -40,13 +40,15 @@ const MODES = [
 ];
 const NO_PK_MAP = "Bản đồ này cấm PK", PROTECTED = "Người dưới cấp 30 được bảo vệ, không thể PK.";
 const AUTO_ON = "Đang Tự Đánh, không thể PK người chơi";
+const SAME_SIDE = "Không thể tấn công người cùng phe trong Liên Đấu.";
 const PROTECT_LEVEL = PK_RULES.protectLevel, WINDOW_MS = 10000, PAGE_MAX = 64;
 const HARD_LOCKED = new Set(PK_RULES.hardLockedScenes.ids);
 const FLAG = PK_RULES.guildFlagBuffs;
 
 module.exports = function pvp({ send, clients, world, scenes, roles, save, notice, members = () => [],
   hp, maxHp, def, flying = () => false, died, refresh, now = Date.now, locked = () => false,
-  duelOpp = () => false, arenaMatch = () => false, duelMatch = () => false, onDuelDeath = () => {} }) {
+  duelOpp = () => false, arenaMatch = () => false, duelMatch = () => false, onDuelDeath = () => {},
+  arenaFoe = () => null }) {
   const role = id => roles().find(r => r.id === id);
   const guildOf = id => roles().map(r => r.guildData).filter(Boolean).find(g => g.members.some(m => m.id === id))?.id || 0;
   const online = id => [...clients].find(p => p.ready && p.role?.id === id);
@@ -88,10 +90,14 @@ module.exports = function pvp({ send, clients, world, scenes, roles, save, notic
     if (!v || victim === ws || !victim.ready || !victim.entity || v.scene !== a.scene || (victim.entity.place ?? v.scene) !== (ws.entity?.place ?? a.scene) || hp(v) <= 0) return "Mục tiêu không hợp lệ.";
     // pkExempt: a duel opponent, an assassination target or a revenge target is hit regardless of the rest.
     if (exemptKind(ws, v.id)) return "";
+    // Inside an arena match the arena side, not the party, decides who is a teammate: the mode is
+    // forced to "Tổ đội" there while sides are seated by the arena (arenaFoe: true/false/null).
+    const side = arenaFoe(ws, victim);
+    if (side === false) return SAME_SIDE;
     if (scenes.get(a.scene)?.permitPvp === false && !flagOpensPk(ws, victim)) return NO_PK_MAP;
     const m = mode(a);
     if (m === 0) return MODES[0];
-    if (m === 1 && members(a.id).includes(v.id)) return MODES[1];
+    if (m === 1 && side !== true && members(a.id).includes(v.id)) return MODES[1];
     if (m === 2 && guildOf(a.id) && guildOf(a.id) === guildOf(v.id)) return MODES[2];
     if (v.level < PROTECT_LEVEL && !clearProtect(ws, victim)) return PROTECTED;
     // Server auto-combat only hunts monsters; the client says the same while its own auto is on (main.js `x9`).

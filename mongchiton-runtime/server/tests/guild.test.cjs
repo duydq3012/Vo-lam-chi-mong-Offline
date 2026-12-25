@@ -11,10 +11,11 @@ test('guild creation charges exactly once; permission, invitation consent and pe
  api.handle(b,459,body(w=>w.i32(1).u8(1)));assert.equal(roles[0].guildData.members.length,2);
  api.handle(b,464,body(w=>w.str('Hack')));assert.equal(roles[0].guildData.notice,'Thông báo');
  api.handle(c,459,body(w=>w.i32(1).u8(1)));assert.equal(roles[0].guildData.members.length,2);
- api.handle(a,462,body(w=>w.i32(2).u8(1)));assert.equal(roles[0].guildData.members.find(m=>m.id===2).rank,1);
+ api.handle(a,462,body(w=>w.i32(2).u8(1)));assert.equal(roles[1].guildData.members.find(m=>m.id===2).rank,1);
  const restored=JSON.parse(JSON.stringify(roles)),second=create({...options,roles:()=>restored});second.login(b);assert.equal(packets.at(-2).id,475);assert.equal(packets.at(-2).b.readInt32BE(0),1);
- api.handle(a,460,Buffer.alloc(0));assert.equal(roles[0].guildData.members.length,1);
- api.handle(b,471,Buffer.alloc(0));assert.equal(roles[0].guildData,undefined);
+ assert.equal(roles[0].guildData,undefined);assert.equal(roles[1].guildData.members.length,2);
+ api.handle(a,460,Buffer.alloc(0));assert.equal(roles[1].guildData.members.length,1);
+ api.handle(b,471,Buffer.alloc(0));assert.equal(roles[1].guildData,undefined);
 });
 test('guild applications, donations and malformed requests protect currency and membership',()=>{
  const {roles,peers,api}=fixture(),[a,b]=peers;api.handle(a,1801,createBody());

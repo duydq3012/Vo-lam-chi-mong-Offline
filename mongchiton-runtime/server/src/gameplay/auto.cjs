@@ -46,6 +46,10 @@ const configSize = fields.reduce(
   (n, [, type]) => n + (type === "i32" ? 4 : 1),
   0,
 );
+// How far treo máy looks for a monster an active quest wants (tiles, Chebyshev), LOCAL.
+const QUEST_RANGE = 30;
+// How long treo máy leaves alone a monster it could not walk up to before trying it again (ms), LOCAL.
+const TARGET_RETRY_MS = 30000;
 function defaults() {
   return {
     ...Object.fromEntries(fields.map(([name]) => [name, 0])),
@@ -65,14 +69,12 @@ function readConfig(b) {
     c[name] = type === "i32" ? b.readInt32BE(p) : b[p];
     p += type === "i32" ? 4 : 1;
   }
-  if (
-    c.afkRangeCount < 1 ||
-    c.afkRangeCount > 100 ||
-    c.afkTime < 1 ||
-    c.afkTime > 500 ||
-    ["hpCount", "mpCount", "spCount"].some((k) => c[k] > 100)
-  )
-    throw Error("auto config values");
+  // The treo máy panel's range and time boxes only cap the maximum: an emptied box or "0" is sent as 0.
+  // Out-of-range values are clamped rather than rejected, so a typo never drops the connection.
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  c.afkRangeCount = clamp(c.afkRangeCount, 1, 100);
+  c.afkTime = clamp(c.afkTime, 1, 500);
+  for (const k of ["hpCount", "mpCount", "spCount"]) c[k] = clamp(c[k], 0, 100);
   return c;
 }
 function writeConfig(w, c) {
@@ -99,7 +101,9 @@ function createAuto({
   loot = () => false,
   spot = () => null,
   questTargets = () => new Set(),
+  isBoss = () => false,
   finished = () => {},
+  dead = (ws) => (ws.role?.combat?.hp ?? 1) <= 0,
 }) {
   const byId = new Map(definitions.map((d) => [d.id, d]));
   function config(ws) {
@@ -160,6 +164,12 @@ function createAuto({
       stop(ws);
       return true;
     }
+    // The client's Z toggle sends Start even while the character lies dead.
+    if (b[0] === 1 && dead(ws)) {
+      send(ws, 1131, (w) => w.u8(0));
+      send(ws, 112, (w) => w.u8(1).str("Không thể treo máy khi đã tử vong."));
+      return true;
+    }
     if (b[0] === 2) {
       if (ws.auto && !ws.auto.paused) {
         ws.auto.paused = true;
@@ -214,6 +224,8 @@ function createAuto({
       return;
     }
     if (a.paused || t < a.next) return;
+    // A dead character neither drinks, loots nor fights; the session waits for the revive.
+    if (dead(ws)) return;
     const c = config(ws),
       distance = (x, y, u, v) => Math.max(Math.abs(x - u), Math.abs(y - v));
     supply(ws,c);
@@ -246,9 +258,18 @@ function createAuto({
     // Monsters that advance an active quest come first, then whatever is nearest.
     const wanted = questTargets(ws),
       rank = (d) => (wanted.has(d.cfgId) ? 0 : 1);
+    // "Né BOSS" (isHideBoss) leaves bosses alone, except one an active quest asks for.
+    // A quest monster is looked for out to QUEST_RANGE even when the chosen range is shorter: a quest's
+    // objective point can sit some way from where its monsters spawn (Công Thành Chiến: Đao Binh 25
+    // tiles off). The client's self-play keeps treo máy running up to 30 tiles from that point.
+    // A monster it could not walk up to is set aside for TARGET_RETRY_MS so the next one is tried.
+    const skip = (a.skip ||= new Map());
+    for (const [id, until] of skip) if (t >= until) skip.delete(id);
     let list = targets(ws)
       .filter(
-        (d) => d.hp > 0 && distance(a.x, a.y, d.x, d.y) <= c.afkRangeCount,
+        (d) => d.hp > 0 && !skip.has(d.id) &&
+          distance(a.x, a.y, d.x, d.y) <= (wanted.has(d.cfgId) ? Math.max(c.afkRangeCount, QUEST_RANGE) : c.afkRangeCount) &&
+          (!c.isHideBoss || !isBoss(d) || wanted.has(d.cfgId)),
       )
       .sort(
         (d, e) =>
@@ -263,6 +284,8 @@ function createAuto({
     }
     if (a.target !== target.id) {
       a.target = target.id;
+      a.moves = 0;
+      a.moveUntil = 0;
       send(ws, 1134, (w) => w.u32(target.id));
     }
     // A stored skill the role can no longer use falls back to the basic attack instead of idling.
@@ -309,10 +332,11 @@ function createAuto({
     if (distance(r.x, r.y, target.x, target.y) > range) {
       if (t < (a.moveUntil || 0)) return;
       if (a.moves >= 5) {
-        stop(ws);
-        send(ws, 112, (w) =>
-          w.u8(1).str("Không tìm được đường tới mục tiêu tự đánh."),
-        );
+        // Unreachable (across a wall or river): try another monster instead of ending the session.
+        skip.set(target.id, t + TARGET_RETRY_MS);
+        a.target = 0;
+        a.moves = 0;
+        a.moveUntil = 0;
         return;
       }
       a.moves = (a.moves || 0) + 1;

@@ -42,7 +42,8 @@ function setup({ queue = [], rest = 0.99, members } = {}) {
 
 test('every drop id is an original catalogue item, never a local 900xxx one', () => {
   const defs = new Map(createInventory.itemDefinitions.map(d => [d.id, d]));
-  const original = new Set([...require('../../resolved-data/original-mall.json').items, ...require('../data/original-items.json').items].map(d => d.id));
+  const original = new Set([...require('../../resolved-data/original-mall.json').items, ...require('../data/original-items.json').items,
+    ...require('../../resolved-data/captured/item-defs.json').items].map(d => d.id));   // the level-tiered gear sets come from the captured client tables
   for (const pool of rules.pools) for (const e of pool.items) {
     assert.ok(original.has(e.id), `${e.id} comes from captured data`);
     assert.ok(e.id < 900000 || e.id > 999999, `${e.id} is not a local id`);
@@ -73,8 +74,11 @@ test('a kill drops level-appropriate items on walkable tiles, visible through th
 });
 
 test('equipment needs a monster near its level and a boss rolls more and better', () => {
-  const low = setup({ rest: 0 });
-  assert.ok(!low.drops.roll({ cfgId: 1000, level: 10 }, { party: 1 }).some(d => d.category === 'equip'));
+  // Gear of level N drops from monsters of level N-5 to N+20: a level-10 monster only rolls level-1 gear.
+  const defs = new Map(createInventory.itemDefinitions.map(d => [d.id, d]));
+  const low = [0, 0.5, 0.9999].flatMap(pick => setup({ queue: [0.99, 0.99, 0.99, 0, pick, 0] }).drops.roll({ cfgId: 1000, level: 10 }, { party: 1 }));
+  assert.equal(low.length, 3);
+  assert.ok(low.every(d => defs.get(d.itemId).limitGrade === 1));
   const boss = setup({ rest: 0 });
   const bossId = [...require('../../resolved-data/client-data/mobs.json').types['2']][0];
   assert.ok(boss.drops.isBoss({ cfgId: bossId }));
@@ -82,23 +86,30 @@ test('equipment needs a monster near its level and a boss rolls more and better'
   assert.equal(loot.length, rules.boss.maxPerKill);
   const normal = boss.drops.roll({ cfgId: 1000, level: 40 }, { party: 1 });
   assert.ok(normal.length < loot.length);
-  const gear = setup({ queue: [0.99, 0.99, 0.99, 0, 0, 0] }).drops.roll({ cfgId: 1000, level: 40 }, { party: 1 });
-  assert.deepEqual(gear.map(d => [d.itemId, d.category, d.rare]), [[102301, 'equip', true]]);
+  // At level 40 both the level-20 and the level-40 sets are in range; only the level-40 pieces are rare.
+  const first = setup({ queue: [0.99, 0.99, 0.99, 0, 0, 0] }).drops.roll({ cfgId: 1000, level: 40 }, { party: 1 });
+  assert.deepEqual(first.map(d => [d.itemId, d.category, d.rare]), [[101211, 'equip', false]]);
+  const last = setup({ queue: [0.99, 0.99, 0.99, 0, 0.9999, 0] }).drops.roll({ cfgId: 1000, level: 40 }, { party: 1 });
+  assert.deepEqual(last.map(d => [d.itemId, d.category, d.rare]), [[124301, 'equip', true]]);
+  // Sect gear only rolls for its own sect.
+  const sects = [0, 0.25, 0.5, 0.75, 0.9999].flatMap(pick => setup({ queue: [0.99, 0.99, 0.99, 0, pick, 0] }).drops.roll({ cfgId: 1000, level: 40 }, { party: 2 }));
+  assert.equal(sects.length, 5);
+  assert.ok(sects.every(d => [0, 2].includes(defs.get(d.itemId).party || 0)));
 });
 
 test('money drops as the client money item (-1) and adds copper on pickup', () => {
-  // Level 10: drug, material and other each miss one roll (equipment has nothing eligible), then
-  // the money roll hits and 0.5 makes the amount exactly (5 + 2 × 10) × 1.
-  const h = setup({ queue: [0.99, 0.99, 0.99, 0, 0.5] });
+  // Level 10: drug, material, other and equipment each miss one roll, then the money roll hits and
+  // 0.5 makes the amount exactly floor((5 + 2 × 10) × 1.5) = 37.
+  const h = setup({ queue: [0.99, 0.99, 0.99, 0.99, 0, 0.5] });
   const a = h.player(1);
   const [coin] = h.drops.killed(a, h.monster());
-  assert.equal(coin.itemId, -1); assert.equal(coin.count, 25); assert.equal(coin.label, '25 đồng');
+  assert.equal(coin.itemId, -1); assert.equal(coin.count, 37); assert.equal(coin.label, '37 đồng');
   h.move(a, coin.x, coin.y);
   h.pick(a, coin.id);
-  assert.equal(a.role.copper, 25);
+  assert.equal(a.role.copper, 37);
   const gain = h.packets.find(p => p.id === 244);
-  assert.deepEqual([gain.b.readInt32BE(0), gain.b.readInt32BE(4), gain.b[8]], [-1, 25, 1]);
-  assert.match(h.notices.at(-1).text, /Nhặt được 25 đồng/);
+  assert.deepEqual([gain.b.readInt32BE(0), gain.b.readInt32BE(4), gain.b[8]], [-1, 37, 1]);
+  assert.match(h.notices.at(-1).text, /Nhặt được 37 đồng/);
 });
 
 test('the killer and their team are protected for the window, then anyone may pick up', () => {
@@ -259,7 +270,7 @@ test('gameplay wires kills, pickup and auto together', t => {
 });
 
 test('a drop inside a private dungeon copy stays in that copy', () => {
-  const h = setup({ queue: [0.99, 0.99, 0.99, 0, 0.5] });
+  const h = setup({ queue: [0.99, 0.99, 0.99, 0.99, 0, 0.5] });
   const outside = h.player(1);
   // A second player at the same tile of the same scene id, but inside a dungeon copy (world key '20001#7').
   const inside = { ready: true, readyState: 1, role: { id: 2, name: 'P2', party: 1, level: 10, copper: 0, scene: 20001, x: 80, y: 20 } };
@@ -279,7 +290,7 @@ test('a drop inside a private dungeon copy stays in that copy', () => {
   assert.equal(outside.role.copper, 0, 'a player outside the copy cannot pick it up');
   h.move(inside, coin.x, coin.y);
   h.pick(inside, coin.id);
-  assert.equal(inside.role.copper, 25);
+  assert.equal(inside.role.copper, 37);
 });
 
 test('auto pickup gives up on a drop when the bag is full and lets the fight go on', () => {
@@ -294,6 +305,17 @@ test('auto pickup gives up on a drop when the bag is full and lets the fight go 
   assert.equal(owner.autoPick(ws, c, anchor), true);
   assert.equal(owner.autoPick(ws, c, anchor), false, 'the drop is skipped, not retried every tick');
   assert.ok(s.notices.some((n) => /đầy/.test(n.text)));
+});
+
+test('a quest item drops only while the killer has a quest that still needs it', () => {
+  const s = setup(), ws = s.player(1);
+  let needed = false;
+  const owner = createDrops({ send: () => {}, world: s.world, save: () => {}, notice: () => {}, grant: () => true,
+    random: () => 0.999, itemDefs: [{ id: 1001, kind: 3, name: 'Thư' }], questDrops: [{ sceneId: 20001, cfgId: 1000, item: 1001 }],
+    wants: (peer, id) => peer === ws && id === 1001 && needed });
+  assert.equal(owner.killed(ws, s.monster({ cfgId: 1000 })).filter((i) => i.itemId === 1001).length, 0, 'no quest: no item');
+  needed = true;
+  assert.equal(owner.killed(ws, s.monster({ cfgId: 1000 })).filter((i) => i.itemId === 1001).length, 1, 'quest open: guaranteed');
 });
 
 test('auto pickup equipment filter follows level, faction and quality', () => {

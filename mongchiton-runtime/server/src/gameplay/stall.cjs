@@ -21,6 +21,7 @@ const KIND = { Seller: 0, Item: 1, Soul: 2, None: 10 };
 const OPEN = 10, OPEN_MAX = 20, NAME_MAX = 18, KEY_MAX = 12, LOG_MAX = 20, PER_PAGE = 10;
 const LISTING_MS = 3 * 86400000;   // local rule: unsold stock goes home by mail after 3 days
 const SWEEP_MS = 30000;
+const EXPAND_ITEM = 991401;          // Bùa Mở Quầy, main.js stall module `Se`
 const ids = new Set(Object.values(C));
 
 module.exports = function stall({ send, clients, roles, save, inventory, mail, refresh = () => {}, now = Date.now }) {
@@ -153,7 +154,23 @@ module.exports = function stall({ send, clients, roles, save, inventory, mail, r
     });
   }
 
+  // Bùa Mở Quầy (991401): the client's stall panel asks to use one bag copy (C260 `i32 itemId,
+  // i16 slot, i32 count`, count 1) when every row is taken, and its desc reads "each one opens 1 more
+  // row, up to 20". At 20 rows it is refused and kept. Runs before inventory's C260 handler.
+  function expand(ws, slot, count) {
+    const r = ws.role, s = state(r);
+    if (s.open >= OPEN_MAX) return notice(ws, `Gian hàng đã mở tối đa ${OPEN_MAX} ô.`);
+    const n = Math.min(count, OPEN_MAX - s.open);
+    if (!(n > 0) || !inventory.take(r, [{ slot, id: EXPAND_ITEM, count: n }])) return;
+    s.open += n;
+    save();
+    inventory.snapshot(ws);
+    mine(ws);
+    notice(ws, `Đã mở thêm ${n} ô bày bán (hiện có ${s.open} ô).`);
+  }
+
   function handle(ws, id, b) {
+    if (id === 260 && b.length === 10 && b.readInt32BE(0) === EXPAND_ITEM) { expand(ws, b.readInt16BE(4), b.readInt32BE(6)); return true; }
     if (!ids.has(id)) return false;
     const rd = reader(b, 0, 'stall');
     if (id === C.List) { const slot = rd.i16(), copper = rd.i32(), gold = rd.i32(); rd.end(); list(ws, slot, copper, gold); }
@@ -182,4 +199,4 @@ module.exports = function stall({ send, clients, roles, save, inventory, mail, r
 
   return { handle, login, tick: () => sweep(), sweep, state };
 };
-Object.assign(module.exports, { C, S, KIND, OPEN, OPEN_MAX, LISTING_MS });
+Object.assign(module.exports, { C, S, KIND, OPEN, OPEN_MAX, LISTING_MS, EXPAND_ITEM });

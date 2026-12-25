@@ -12,12 +12,13 @@ const cfg = require("../data/equip-upgrade.json");
 
 const WEAPON = 900101; // Kiếm Tân Thủ (local), position 1, attack 20
 const ARMOR = 900102;  // Áo Tân Thủ (local), position 3, defence 12
-const STONE = cfg.strengthen.material;  // 1004
+const STONE = cfg.strengthen.material;  // 1001
 const LUCKY = cfg.strengthen.luckyItem; // 1011
-const PROTECT = cfg.strengthen.protectItem; // 1006
+const SOUL_CHARM = 1006;                // Hồn Phù, the engrave tab's opt-in extra
 const WASH = cfg.reroll.material;       // 1003
 const INNATE = cfg.innate.material;     // 1021
-const ASCEND = cfg.ascend.material;     // 9109
+const ASCEND = cfg.ascend.ancientIron;  // 9354
+const DIVINE = cfg.ascend.divineIron;   // 9356
 
 // ---- direct-module harness (same shape as tuteng.test.cjs) --------------------------------------
 function harness(slots, opts = {}) {
@@ -68,7 +69,7 @@ function readConfirm(b) {
 
 // ---- packet layout / validate -------------------------------------------------------------------
 test("codec accepts each start packet at its client size and rejects a wrong size", () => {
-  for (const [id, size] of [[701, 7], [703, 7], [704, 6], [710, 12], [711, 7], [717, 10]]) {
+  for (const [id, size] of [[701, 7], [703, 7], [704, 6], [710, 12], [711, 7], [716, 6], [717, 10], [1362, 3]]) {
     codec.validate(id, Buffer.alloc(size));
     for (const bad of [size - 1, size + 1]) assert.throws(() => codec.validate(id, Buffer.alloc(bad)), /length/, id + " at " + bad);
   }
@@ -113,7 +114,7 @@ test("strengthen info: cost rises and success rate falls with level", () => {
   const h = harness([{ slot: 1, id: WEAPON, count: 1 }]);
   h.m.handle(h.ws, 700, infoBody(1, 1));
   const at0 = readInfo(h.last(720).b);
-  assert.equal(at0.rate, cfg.strengthen.rate[0]);
+  assert.equal(at0.rate, cfg.strengthen.rate[0] / 100, "S720 rate is a percent");
   assert.equal(at0.cost, cfg.strengthen.copper[0]);
   assert.equal(at0.material, STONE);
   // move the item to level 5 and re-ask
@@ -161,7 +162,7 @@ test("bows and Động Tiêu are weapon-panel items, never forged as worn gear",
   assert.equal(createEquip.wearable({ id: WEAPON }), true);
 });
 
-test("a failed strengthen: keeps the level below safeLevel, drops one at/above it, and a Hồn Phù holds it", () => {
+test("a failed strengthen: keeps the level below safeLevel, drops one at/above it, and never spends a Hồn Phù", () => {
   // below safeLevel: fail keeps the level
   const low = harness([{ slot: 1, id: WEAPON, count: 1, stars: [1, 1] }, { slot: 100, id: STONE, count: 100 }], { random: () => 0.9999 });
   low.m.handle(low.ws, 701, startBody(1, STONE, 0));
@@ -171,11 +172,11 @@ test("a failed strengthen: keeps the level below safeLevel, drops one at/above i
   const drop = harness([{ slot: 1, id: WEAPON, count: 1, stars: Array(cfg.strengthen.safeLevel).fill(1) }, { slot: 100, id: STONE, count: 100 }], { random: () => 0.9999 });
   drop.m.handle(drop.ws, 701, startBody(1, STONE, 0));
   assert.equal(createEquip.starLevel(drop.item(1)), cfg.strengthen.safeLevel - 1, "high-level failure drops one");
-  // at safeLevel with a Hồn Phù: holds the level and spends the charm
-  const held = harness([{ slot: 1, id: WEAPON, count: 1, stars: Array(cfg.strengthen.safeLevel).fill(1) }, { slot: 100, id: STONE, count: 100 }, { slot: 101, id: PROTECT, count: 1 }], { random: () => 0.9999 });
+  // at safeLevel holding a Hồn Phù: the strengthen tab offers no charm option, so it stays in the bag
+  const held = harness([{ slot: 1, id: WEAPON, count: 1, stars: Array(cfg.strengthen.safeLevel).fill(1) }, { slot: 100, id: STONE, count: 100 }, { slot: 101, id: SOUL_CHARM, count: 1 }], { random: () => 0.9999 });
   held.m.handle(held.ws, 701, startBody(1, STONE, 0));
-  assert.equal(createEquip.starLevel(held.item(1)), cfg.strengthen.safeLevel, "charm holds the level");
-  assert.equal(held.count(PROTECT), 0, "the charm is consumed");
+  assert.equal(createEquip.starLevel(held.item(1)), cfg.strengthen.safeLevel - 1, "the level still drops");
+  assert.equal(held.count(SOUL_CHARM), 1, "the charm is not touched");
 });
 
 test("Đá May Mắn raises the success rate (C701 extra = crystals to spend)", () => {
@@ -267,6 +268,166 @@ test("innate and ascend raise their instance bytes and feed the stat sum", () =>
   asc.m.handle(asc.ws, 717, ascendBody(WEAPON, 1, ASCEND));
   assert.equal(asc.item(1).ascend, 1);
   assert.equal(createEquip.bonuses(asc.role).atk, cfg.ascend.atkInc[0]);
+});
+
+// ---- Thăng cấp panel (C716 -> S727, C717 -> S728) -----------------------------------------------
+const ascendInfoBody = (itemId, slot) => new Writer().i32(itemId).i16(slot).bytes();
+// S727: i32 itemId, i16 slot, u8 percent, i32 reward, i32 count · S728: i32 itemId, i16 slot, u8 status
+const readAscendInfo = (b) => ({ itemId: b.readInt32BE(0), slot: b.readInt16BE(4), percent: b[6], reward: b.readInt32BE(7), count: b.readInt32BE(11), len: b.length });
+const readAscendResult = (b) => ({ itemId: b.readInt32BE(0), slot: b.readInt16BE(4), status: b[6], len: b.length });
+
+test("C716 answers S727 so the ascend panel opens", () => {
+  const h = harness([{ slot: 1, id: WEAPON, count: 1, ascend: 2 }]);
+  assert.equal(h.m.handle(h.ws, 716, ascendInfoBody(WEAPON, 1)), true);
+  const info = readAscendInfo(h.last(727).b);
+  assert.deepEqual(info, { itemId: WEAPON, slot: 1, percent: Math.floor(200 / cfg.ascend.maxLevel), reward: WEAPON, count: cfg.ascend.materialCount[2], len: 15 });
+  // a stale item id (the slot now holds something else) is not answered
+  const before = h.packets.filter((p) => p.id === 727).length;
+  h.m.handle(h.ws, 716, ascendInfoBody(ARMOR, 1));
+  assert.equal(h.packets.filter((p) => p.id === 727).length, before);
+});
+
+test("C717 spends the iron the panel allows and answers S728, closing the panel at the top level", () => {
+  const max = cfg.ascend.maxLevel;
+  const h = harness([{ slot: 1, id: WEAPON, count: 1 }, { slot: 100, id: ASCEND, count: 99 }, { slot: 101, id: DIVINE, count: 99 }], { random: () => 0 });
+  // wrong iron for the stage: refused, nothing spent, panel re-asks (status 0)
+  h.m.handle(h.ws, 717, ascendBody(WEAPON, 1, DIVINE));
+  assert.equal(h.item(1).ascend, undefined);
+  assert.equal(h.count(DIVINE), 99);
+  assert.equal(readAscendResult(h.last(728).b).status, 0);
+  assert.equal(h.packets.some((p) => p.id === 722), false, "the ascend panel never gets S722");
+  for (let lv = 0; lv < max; lv++) {
+    const percent = Math.floor((lv * 100) / max), iron = percent >= cfg.ascend.divinePercent ? DIVINE : ASCEND;
+    const stock = h.count(iron);
+    h.m.handle(h.ws, 717, ascendBody(WEAPON, 1, iron));
+    assert.equal(h.item(1).ascend, lv + 1);
+    assert.equal(h.count(iron), stock - cfg.ascend.materialCount[lv], `level ${lv} spends its iron`);
+    const res = readAscendResult(h.last(728).b);
+    assert.deepEqual(res, { itemId: WEAPON, slot: 1, status: lv + 1 >= max ? 2 : 1, len: 7 });
+  }
+  // a failed roll keeps the level and answers status 0
+  const f = harness([{ slot: 1, id: WEAPON, count: 1 }, { slot: 100, id: ASCEND, count: 99 }], { random: () => 0.9999 });
+  f.item(1).ascend = 1;
+  f.m.handle(f.ws, 717, ascendBody(WEAPON, 1, ASCEND));
+  assert.equal(f.item(1).ascend, 1);
+  assert.equal(readAscendResult(f.last(728).b).status, 0);
+});
+
+// C1362: i16 slot, u8 kind (main.js ascendTip()). S1371: i16 slot, u8 kind, then the client's item record
+// (chunk-LTSCT4IL `I`) for an item without the optional flag blocks.
+const ascendTipBody = (slot, kind = 1) => new Writer().i16(slot).u8(kind).bytes();
+function readAscendTip(b) {
+  let o = 0;
+  const u8 = () => b[o++], i16 = () => { const v = b.readInt16BE(o); o += 2; return v; }, i32 = () => { const v = b.readInt32BE(o); o += 4; return v; };
+  const list = (read) => Array.from({ length: u8() }, read);
+  const out = { slot: i16(), kind: u8() };
+  const inst = (out.inst = { slot: i16(), id: i32(), count: i32(), quality: u8(), flags: u8(), dur: i32(), innate: u8() });
+  inst.stars = list(u8);
+  inst.opts = list(() => ({ type: u8(), val: i32() }));
+  inst.durMax = i32();
+  inst.gems = list(() => ({ id: i32(), type: u8(), val: i32() }));
+  Object.assign(inst, { cvType: u8(), cvVal: u8(), ascend: u8() });
+  out.rest = b.length - o;
+  return out;
+}
+
+test("C1362 answers S1371 with the reward item one ascend level higher, leaving the stored item alone", () => {
+  const { World } = require("../src/world/world.cjs");
+  const packets = [], world = new World({ enter: () => {}, leave: () => {} });
+  const worn = { slot: 1, id: WEAPON, count: 1, ascend: 2, stars: [1, 1], opts: [{ type: 1, val: 9 }], gems: [{ id: 6101, type: 1, val: 30 }] };
+  const top = { slot: 3, id: ARMOR, count: 1, ascend: cfg.ascend.maxLevel };
+  const ws = { ready: true, role: { id: 1, party: 1, level: 60, head: 10, scene: 20001, x: 90, y: 94, known: {}, inventory: { pages: 1, slots: [worn, top], cooldown: 0 } } };
+  const g = require("../src/gameplay/gameplay.cjs")({ send: (p, id, fn) => { const w = new Writer(); fn(w); packets.push({ id, b: w.bytes() }); }, world, clients: new Set([ws]), save: () => {} });
+  const tips = () => packets.filter((p) => p.id === 1371);
+  try {
+    g.init(ws.role);
+    const stored = structuredClone(worn);
+    g.equipUpgrade.handle(ws, 716, ascendInfoBody(WEAPON, 1));
+    const info = readAscendInfo(packets.filter((p) => p.id === 727).at(-1).b);
+    assert.equal(g.equipUpgrade.handle(ws, 1362, ascendTipBody(1)), true);
+    const tip = readAscendTip(tips().at(-1).b);
+    assert.equal(tip.slot, 1);
+    assert.equal(tip.kind, 1);
+    assert.equal(tip.inst.slot, 1);
+    assert.equal(tip.inst.id, info.reward);
+    assert.equal(tip.inst.ascend, stored.ascend + 1);
+    assert.deepEqual(tip.inst.stars, stored.stars);
+    assert.deepEqual(tip.inst.opts, stored.opts);
+    assert.deepEqual(tip.inst.gems, stored.gems);
+    assert.equal(tip.rest, 0, "the record is read to its last byte");
+    assert.deepEqual(worn, stored, "a preview changes nothing");
+    // the top level previews itself
+    g.equipUpgrade.handle(ws, 1362, ascendTipBody(3));
+    assert.equal(readAscendTip(tips().at(-1).b).inst.ascend, cfg.ascend.maxLevel);
+    // empty slot and a kind the panel would ignore: consumed, not answered
+    const before = tips().length;
+    assert.equal(g.equipUpgrade.handle(ws, 1362, ascendTipBody(99)), true);
+    assert.equal(g.equipUpgrade.handle(ws, 1362, ascendTipBody(1, 2)), true);
+    assert.equal(tips().length, before);
+    assert.throws(() => g.equipUpgrade.handle(ws, 1362, Buffer.alloc(2)), /length/);
+  } finally { g.effects.close(); g.jump.close(); }
+});
+
+// ---- success rate on the wire -------------------------------------------------------------------
+test("S720 sends every success rate as a percent and Đá May Mắn follows the client's +3% x 9 rule", () => {
+  assert.equal(cfg.strengthen.luckyBoost, 300);
+  assert.equal(cfg.strengthen.luckyMax, 9);
+  const h = harness([{ slot: 1, id: WEAPON, count: 1, stars: Array(14).fill(1), innate: 3 }]);
+  h.m.handle(h.ws, 700, infoBody(cfg.strengthen.op, 1));
+  assert.equal(readInfo(h.last(720).b).rate, cfg.strengthen.rate[14] / 100);
+  h.m.handle(h.ws, 700, infoBody(cfg.innate.op, 1));
+  assert.equal(readInfo(h.last(720).b).rate, cfg.innate.rate[3] / 100);
+  h.m.handle(h.ws, 700, infoBody(cfg.reroll.op, 1));
+  assert.equal(readInfo(h.last(720).b).rate, 100);
+  h.m.handle(h.ws, 700, infoBody(11, 1));
+  assert.equal(readInfo(h.last(720).b).rate, 100);
+  // ten crystals asked for: only nine are spent
+  const l = harness([{ slot: 1, id: WEAPON, count: 1, stars: [1] }, { slot: 100, id: STONE, count: 9 }, { slot: 101, id: LUCKY, count: 20 }], { random: () => 0 });
+  l.m.handle(l.ws, 701, startBody(1, STONE, 10));
+  assert.equal(l.count(LUCKY), 11);
+});
+
+// ---- attribute numbering ------------------------------------------------------------------------
+test("opt and gem types use the client numbering (hp 7, mp 8, sp 9)", () => {
+  assert.deepEqual(createEquip.TYPE_STAT, { 1: "atk", 2: "def", 3: "crit", 4: "dodge", 7: "hp", 8: "mp", 9: "pp" });
+  assert.equal(cfg.gems.catalog["6102"].type, 7);
+  assert.equal(cfg.gems.catalog["6103"].type, 8);
+  assert.deepEqual([...cfg.reroll.types].sort(), [1, 2, 3, 4, 7, 8, 9]);
+  for (const t of cfg.reroll.types) assert.ok(cfg.reroll.valueByType[t], `value range for ${t}`);
+  // every rolled line has a type the client tooltip draws
+  let n = 0; const rnd = () => ((n = (n * 9301 + 49297) % 233280) / 233280);
+  const h = harness([{ slot: 3, id: ARMOR, count: 1 }, { slot: 100, id: WASH, count: 50 }], { random: rnd });
+  for (let i = 0; i < 20; i++) { h.m.handle(h.ws, 703, startBody(3, WASH, 0)); for (const o of readConfirm(h.last(723).b).fresh) assert.ok([1, 2, 3, 4, 7, 8, 9].includes(o.type), `type ${o.type}`); }
+  // admin edits accept 7-9 and refuse 5/6
+  const it = { slot: 1, id: WEAPON, count: 1 };
+  assert.equal(createEquip.setOpts(it, [{ type: 9, val: 5 }]), null);
+  assert.notEqual(createEquip.setOpts(it, [{ type: 5, val: 5 }]), null);
+  // the gem bonus lands on the stat the tooltip names
+  const role = { inventory: { slots: [{ slot: 3, id: ARMOR, count: 1, gems: [{ id: 6102, type: 7, val: 200 }], opts: [{ type: 9, val: 4 }, { type: 8, val: 6 }] }] } };
+  const b = createEquip.bonuses(role);
+  assert.equal(b.hp, 200); assert.equal(b.pp, 4); assert.equal(b.mp, 6);
+});
+
+test("saves from before the client numbering are renamed: opt hp 5 -> 7, mp 6 -> 8, gems follow their catalog id", () => {
+  const it = { slot: 3, id: ARMOR, count: 1, opts: [{ type: 5, val: 100 }, { type: 6, val: 50 }, { type: 7, val: 9 }, { type: 1, val: 3 }], gems: [{ id: 6102, type: 5, val: 200 }, { id: 6103, type: 6, val: 100 }] };
+  const role = { inventory: { slots: [it] } };
+  const b = createEquip.bonuses(role);
+  assert.deepEqual(it.opts.map((o) => o.type), [7, 8, 7, 1]);
+  assert.deepEqual(it.gems.map((g) => g.type), [7, 8]);
+  assert.equal(b.hp, 100 + 9 + 200); assert.equal(b.mp, 50 + 100);
+  // idempotent
+  createEquip.normalizeAttrTypes(it);
+  assert.deepEqual(it.opts.map((o) => o.type), [7, 8, 7, 1]);
+});
+
+// ---- gem removal with a full bag ----------------------------------------------------------------
+test("removing a gem into a full bag keeps it socketed and reports failure", () => {
+  const h = harness([{ slot: 3, id: ARMOR, count: 1, gems: [{ id: 6102, type: 7, val: 200 }] }], { inventory: { snapshot: () => {}, body: () => {}, grant: () => false } });
+  h.m.handle(h.ws, 711, startBody(3, ARMOR, 0));
+  assert.deepEqual(h.item(3).gems, [{ id: 6102, type: 7, val: 200 }], "the gem stays in its socket");
+  assert.equal(readResult(h.last(722).b).ok, 0);
+  assert.equal(h.saves(), 0, "nothing changed");
+  assert.match(h.last(112).b.subarray(3).toString(), /Túi đã đầy/);
 });
 
 // ---- persistence --------------------------------------------------------------------------------

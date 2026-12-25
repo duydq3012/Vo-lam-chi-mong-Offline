@@ -51,9 +51,9 @@ const PATCHES = Object.freeze([
     replace: [
       '      if (!this.nghi && this.tuChoi && al2 && al2.state.on)',
       '        for (let row of this.viec.values()) {',
-      '          if (row.tt !== "xong" || (row.ma !== "nv-chinh" && row.ma !== "nv-ngay")) continue;',
+      '          if (row.tt !== "xong" || (row.ma !== "nv-chinh" && row.ma !== "nv-ngay" && row.ma !== "nv-phu")) continue;',
       '          let list = this.env.tasks(),',
-      '            kinds = row.ma === "nv-chinh" ? hp : sK;',
+      '            kinds = row.ma === "nv-chinh" ? hp : row.ma === "nv-phu" ? hpPhu : sK;',
       '          list && H_(list, this.env.level(), (id) => al2.state.skip.has(id), kinds).kind !== "grind" &&',
       '            ((row.tt = "cho"), (row.ranhTu = 0));',
       '        }',
@@ -61,6 +61,27 @@ const PATCHES = Object.freeze([
       '        al4 = this.nghi',
       '',
     ].join('\n') },
+  // "Nhiệm vụ phụ" row in Việc tự làm: the client's rows only cover main (type 1) and daily quests, so
+  // the side quests (type 2: Trưởng Lão's Ám khí 508, bow 509, Đan điền 510, and the rest) were never
+  // done by self-play. The row runs the same self-play with the side-quest type list.
+  { id: 'selfplay-side-row', file: BUILD + 'chunk-DUIZS5LM.js', variant: 'readable',
+    find: '    { ma: "nv-chinh", ten: "Nhiệm vụ chính" },\n',
+    replace: '    { ma: "nv-chinh", ten: "Nhiệm vụ chính" },\n    { ma: "nv-phu", ten: "Nhiệm vụ phụ (Ám khí, Cung, Đan điền...)" },\n' },
+  { id: 'selfplay-side-kinds', file: BUILD + 'main.js', variant: 'readable',
+    find: 'var hp = Object.freeze([a4m]),\n',
+    replace: 'var hp = Object.freeze([a4m]),\n  hpPhu = Object.freeze([2]),\n' },
+  { id: 'selfplay-side-case', file: BUILD + 'main.js', variant: 'readable',
+    find: '        case "nv-chinh":\n        case "nv-ngay":\n',
+    replace: '        case "nv-chinh":\n        case "nv-phu":\n        case "nv-ngay":\n' },
+  { id: 'selfplay-side-pick', file: BUILD + 'main.js', variant: 'readable',
+    find: '      let al4 = al1.ma === "nv-chinh" ? hp : al1.ma === "nv-ngay" ? sK : iK;\n',
+    replace: '      let al4 = al1.ma === "nv-chinh" ? hp : al1.ma === "nv-phu" ? hpPhu : al1.ma === "nv-ngay" ? sK : iK;\n' },
+  { id: 'selfplay-side-done', file: BUILD + 'main.js', variant: 'readable',
+    find: '              al1.ma === "nv-chinh"\n                ? "Không còn nhiệm vụ chính làm được (chờ lên cấp)"\n',
+    replace: '              al1.ma === "nv-chinh"\n                ? "Không còn nhiệm vụ chính làm được (chờ lên cấp)"\n                : al1.ma === "nv-phu"\n                ? "Không còn nhiệm vụ phụ làm được"\n' },
+  { id: 'selfplay-side-keep', file: BUILD + 'main.js', variant: 'readable',
+    find: '          !al2.some((al4) => al4 === "nv-chinh" || al4 === "nv-ngay" || al4 === "treo-may") &&\n',
+    replace: '          !al2.some((al4) => al4 === "nv-chinh" || al4 === "nv-phu" || al4 === "nv-ngay" || al4 === "treo-may") &&\n' },
   // Condition objectives (52/53) the server completes when the player stands at the objective point
   // ("reach", tasks.cjs). H_ only walks to talk/kill/collect steps and stops at anything else, so
   // self-play gave up on the quest there. Treat such a step as walking to that point.
@@ -136,9 +157,12 @@ const PATCHES = Object.freeze([
       '',
     ].join('\n') },
   // "Xong việc tự làm thì Train quái Trợ Chiến" hands the last step (treo máy) to the Trợ Chiến train mode:
-  // the panel pauses, self-play is switched off and C 50617 TrainOpen is sent. This server has no Trợ Chiến
-  // (nothing answers 50617/50619), so the character stood still for good. After 3 unanswered
+  // the panel pauses, self-play is switched off and C 50617 TrainOpen is sent. With no answer to 50617
+  // (an older server, or Trợ Chiến off) the character stood still for good. After 3 unanswered
   // TrainOpen requests (15 s apart), train is dropped for the session and the panel's treo máy row runs.
+  // Only a request that timed out unanswered counts. A fresh request (no pending one: the last was
+  // answered and used, S 50618 -> coTrain -> TrainStart) resets the count, so a Train mode that stops
+  // and is started again many times in one session is not mistaken for a server that never answers.
   { id: 'trochien-train-fallback', file: BUILD + 'main.js', variant: 'readable',
     find: 'this.tc.v.train && this.env.bo.chiConTreo() ? "train" : ""',
     replace: 'this.tc.v.train && !this.khongTrain && this.env.bo.chiConTreo() ? "train" : ""' },
@@ -149,7 +173,7 @@ const PATCHES = Object.freeze([
       '',
     ].join('\n'),
     replace: [
-      '          if ((!this.bai || (this.bai.xin && al2 >= this.bai.han)) && (this.hoiTrain = (this.hoiTrain | 0) + 1) > Rdt)',
+      '          if (!this.bai ? ((this.hoiTrain = 0), !1) : this.bai.xin && al2 >= this.bai.han && (this.hoiTrain = (this.hoiTrain | 0) + 1) >= Rdt)',
       '            return ((this.khongTrain = !0), (this.bai = null), (this.chu = "Train quái Trợ Chiến chưa dùng được, chuyển sang treo máy"), !1);',
       '          if (!this.bai || (this.bai.xin && al2 >= this.bai.han))',
       '            return (',

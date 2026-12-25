@@ -75,6 +75,10 @@ const voiceSizes = require('../gameplay/voice.cjs').packets.sizes;
 const welfareSizes = require('../gameplay/welfare.cjs').packets.sizes;
 const achievementSizes = require('../gameplay/achievements.cjs').SIZES;
 const depotSizes = require('../gameplay/depot.cjs').packets.sizes;
+const troChienSizes = require('../gameplay/tro-chien.cjs').packets.sizes;
+const gemWorkshopSizes = require('../gameplay/gem-workshop.cjs').packets.sizes;
+const quickbarSizes = require('../gameplay/quickbar.cjs').packets.sizes;
+const settingsSizes = require('../gameplay/settings.cjs').packets.sizes;
 function validate(id, b) {
   const rankSizes = {570:4,571:0,572:4,576:0,577:5,578:1,500:4,502:0,503:4,504:5,505:4,506:1,507:0};
   if (rankSizes[id] !== undefined && b.length !== rankSizes[id]) throw Error("packet length");
@@ -98,7 +102,7 @@ function validate(id, b) {
     1123: 2, 1124: 3,                                // Đồ Đằng thẻ
     1140: 0,                                         // Tự chơi: ask for a grinding spot
     700: 7, 707: 7, 708: 4,                          // Đồ Đằng khắc thuộc tính (shared equip family)
-    ...equipUpgradeSizes,                            // Rèn trang bị C 701/703/704/710/711/717
+    ...equipUpgradeSizes,                            // Rèn trang bị C 701/703/704/709-713/716/717
     2160: 6, 2161: 6,                                // Danh vọng
     880: 4, 882: 0, 884: 4, 885: 8, 887: 9, 889: 0, 893: 5, 897: 4, // Kết hôn (891/895 vary)
     650: 4, 651: 10, 652: 5, 654: 4, 655: 4, 657: 1, 658: 0, 950: 0, 951: 3, // Phó bản, Hoạt động
@@ -116,6 +120,10 @@ function validate(id, b) {
     ...welfareSizes,                                 // Phúc lợi C 530-543 (CodeCheck 540/CodeRedeem 541 vary)
     ...achievementSizes,                             // Thành tựu C 573 Claim (4) / 575 Compare (4); 574 Search varies
     ...depotSizes,                                   // Thủ Khố C 1480-1487
+    ...troChienSizes,                                // Trợ Chiến C 50611-50699 (variable ones checked in tro-chien.cjs)
+    ...gemWorkshopSizes,                             // Đục lỗ / hợp thành sách-tên-hộp / thẻ C 2200-2206
+    ...quickbarSizes,                                // Thanh kỹ năng: Tâm pháp C1402, ô vật phẩm C1403
+    ...settingsSizes,                                // Thiết lập C590, tiến độ hướng dẫn C592
   };
   if (systemSizes[id] !== undefined && b.length !== systemSizes[id]) throw Error("packet length");
   // Binh khí bodies depend on the leading op byte, so one size per packet will not do. Unknown ops
@@ -152,7 +160,7 @@ function validate(id, b) {
 // handlers throw the same "... length" / "direction" errors on purpose when a body does not match the
 // client's writer; a short body read past its end raises Node's buffer range errors. Only these close
 // the socket (1002). Any other handler exception is logged and the packet is dropped (app.cjs).
-const PROTOCOL_ERROR = /length|direction|frame header|binary required|^auto (start|values|config values)$|^vanbao op$/;
+const PROTOCOL_ERROR = /length|direction|frame header|binary required|^auto (start|values)$|^vanbao op$/;
 function isProtocolError(e) {
   return !!e && (e.code === "ERR_OUT_OF_RANGE" || e.code === "ERR_BUFFER_OUT_OF_BOUNDS" || PROTOCOL_ERROR.test(String(e.message)));
 }

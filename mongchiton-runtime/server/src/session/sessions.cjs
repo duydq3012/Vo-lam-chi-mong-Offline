@@ -1,9 +1,11 @@
 // In-memory token store (sessions, portal sessions, remember tokens, tickets).
 class Sessions {
-  constructor(ttl = 3600000, limit = 10000, { tokenLength = null } = {}) { this.ttl = ttl; this.limit = limit; this.tokenLength = tokenLength; this.entries = new Map(); }
+  // evictOldest: at capacity the oldest entry gives way instead of the call failing (single-use tickets).
+  constructor(ttl = 3600000, limit = 10000, { tokenLength = null, evictOldest = false } = {}) { this.ttl = ttl; this.limit = limit; this.tokenLength = tokenLength; this.evictOldest = evictOldest; this.entries = new Map(); }
   set(token, account) {
     const now = Date.now();
     for (const [key, value] of this.entries) if (value.expires <= now) this.entries.delete(key);
+    if (this.evictOldest) for (const key of this.entries.keys()) { if (this.entries.size < this.limit) break; this.entries.delete(key); }
     if (this.entries.size >= this.limit) throw Error('Session capacity');
     this.entries.set(token, { account, expires: now + this.ttl });
   }

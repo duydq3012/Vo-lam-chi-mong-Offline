@@ -50,8 +50,9 @@ test("a monster's cfgId picks its captured level band; guards and unknowns get n
 
 test("drops match the monster's level band: a band item drops only from its own band", () => {
   const bandB = tables.bands.find(b => b.name === 'Sơ Nhập');
-  // Force the generic pools to miss and the band-B drug pool to hit: it yields its own cultivation pill.
-  const got = drops({ queue: [0.9, 0.9, 0.9, 0, 0, 0, 0.9, 0.9] }).roll({ cfgId: 1050, level: 12 }, { party: 1 });
+  // The band pools roll before the generic ones: force the band-B drug pool to hit (chance, pick, count),
+  // then everything else misses. It yields its own cultivation pill.
+  const got = drops({ queue: [0, 0, 0] }).roll({ cfgId: 1050, level: 12 }, { party: 1 });
   assert.deepEqual(got.map(d => d.itemId), [2001], 'Sơ Tu Đơn, the band-B pill, dropped');
   // Sơ Tu Đơn (2001) is exclusive to band B: it is in no other band, nor the generic pools.
   const owners = tables.bands.filter(b => b.pools.some(p => p.items.some(i => i.id === 2001)));

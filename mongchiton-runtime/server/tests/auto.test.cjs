@@ -269,3 +269,36 @@ test("isAfkOverComeback acts when the time runs out, not on a manual stop or a s
   assert.equal(returned, 1);
   assert.equal(s.ws.auto, null);
 });
+test("a monster an active quest wants is found out to 30 tiles; other monsters keep the chosen range", () => {
+  // Công Thành Chiến: the objective point is 25 tiles from where Đao Binh spawn.
+  const quest = { id: 600003, cfgId: 1440, x: 85 + 25, y: 92, hp: 100 },
+    other = { id: 600004, cfgId: 1450, x: 85, y: 92 + 25, hp: 100 },
+    beyond = { id: 600005, cfgId: 1440, x: 85 + 31, y: 92, hp: 100 };
+  let s = setup({ targets: [other, beyond], questTargets: () => new Set([1440]) });
+  s.a.handle(s.ws, 1121, Buffer.from([1]));
+  s.a.tick(s.ws);
+  assert.equal(s.ws.auto.target, 0, "nothing in range: 25 tiles for a plain monster, 31 for a quest one");
+  s = setup({ targets: [other, quest], questTargets: () => new Set([1440]) });
+  s.a.handle(s.ws, 1121, Buffer.from([1]));
+  s.a.tick(s.ws);
+  assert.equal(s.ws.auto.target, quest.id);
+});
+
+test("Né BOSS skips bosses unless an active quest wants them", () => {
+  const boss = { id: 600001, cfgId: 9001, x: 86, y: 93, hp: 100 },
+    mob = { id: 600002, cfgId: 1010, x: 90, y: 96, hp: 100 };
+  let s = setup({ targets: [boss, mob], isBoss: (d) => d.cfgId === 9001 });
+  s.ws.role.autoConfig = { ...defaults(), isHideBoss: 1 };
+  s.a.handle(s.ws, 1121, Buffer.from([1]));
+  s.a.tick(s.ws);
+  assert.equal(s.ws.auto.target, mob.id);
+  s = setup({ targets: [boss, mob], isBoss: (d) => d.cfgId === 9001, questTargets: () => new Set([9001]) });
+  s.ws.role.autoConfig = { ...defaults(), isHideBoss: 1 };
+  s.a.handle(s.ws, 1121, Buffer.from([1]));
+  s.a.tick(s.ws);
+  assert.equal(s.ws.auto.target, boss.id);
+  s = setup({ targets: [boss, mob], isBoss: (d) => d.cfgId === 9001 });
+  s.a.handle(s.ws, 1121, Buffer.from([1]));
+  s.a.tick(s.ws);
+  assert.equal(s.ws.auto.target, boss.id);
+});

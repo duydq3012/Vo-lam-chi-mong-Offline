@@ -91,6 +91,7 @@ module.exports = function trade({ send, clients, save, inventory, refresh = () =
   function request(ws, targetId) {
     const target = online(targetId);
     if (!ws.ready || !target || target === ws || far(ws, target, RANGE)) return notice(ws, 'Người chơi không ở gần hoặc không trực tuyến.');
+    if (require('./settings.cjs').refuses(target.role, require('./settings.cjs').REFUSE.trade)) return notice(ws, 'Người chơi này đã từ chối giao dịch.');
     if (ws.trade) return notice(ws, 'Bạn đang giao dịch.');
     if (target.trade) return notice(ws, `${target.role.name} đang bận giao dịch.`);
     if (dead(ws) || dead(target)) return notice(ws, 'Không thể giao dịch khi đã tử vong.');

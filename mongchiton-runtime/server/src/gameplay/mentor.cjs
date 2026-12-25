@@ -64,6 +64,9 @@ module.exports = function ({ send, clients, roles, save, stats = () => ({}),
   // Type 0 is the disciple view (master + siblings, Leave enabled); type 1 is the master view
   // (my disciples, Kick/SetTitle/CraftMedicine enabled). `isDisciple()` in main.js is `type === 0`.
   const view = r => (st(r).disciples.length ? 1 : 0);
+  // Two roles already linked either way may not be linked again the other way round: a pair
+  // that is each other's master would draw both sides' rewards.
+  const mutual = (a, b) => st(a).master === b.id || st(b).master === a.id;
 
   // Rewards accrue on the disciple's own level-ups, every REWARD_STEP levels, for both sides.
   // The original per-level table is not in the captured data, so the amounts are local balance.
@@ -110,6 +113,7 @@ module.exports = function ({ send, clients, roles, save, stats = () => ({}),
     const r = ws.role, m = st(r);
     const count = Math.max(1, Math.min(per || 10, PAGE_MAX));
     const all = roles().filter(a => a.id !== r.id && (a.level || 1) >= LEVEL_MIN
+      && !mutual(r, a)
       && (mode === 0 ? st(a).disciples.length < MAX_DISCIPLES && a.id !== m.master
         : !st(a).master && !m.disciples.some(d => d.id === a.id)));
     const pages = Math.max(1, Math.ceil(all.length / count));
@@ -140,7 +144,7 @@ module.exports = function ({ send, clients, roles, save, stats = () => ({}),
   // kind 0 recommends masters to a master-less player, kind 1 recommends disciples to a master.
   function recommend(ws, kind) {
     const r = ws.role, m = st(r);
-    const rows = roles().filter(a => a.id !== r.id && (a.level || 1) >= LEVEL_MIN
+    const rows = roles().filter(a => a.id !== r.id && (a.level || 1) >= LEVEL_MIN && !mutual(r, a)
       && (kind === 0 ? st(a).disciples.length < MAX_DISCIPLES : !st(a).master)).slice(0, 5);
     if (!rows.length) return;
     send(ws, OUT, w => {
@@ -197,6 +201,7 @@ module.exports = function ({ send, clients, roles, save, stats = () => ({}),
       // mode 0: target becomes my master. mode 1: target becomes my disciple.
       const master = mode ? r : a, disciple = mode ? a : r;
       if (st(disciple).master) return notice(ws, 'Người này đã có sư phụ.'), true;
+      if (mutual(master, disciple)) return notice(ws, 'Hai người đã là sư đồ của nhau.'), true;
       if (st(master).disciples.length >= MAX_DISCIPLES) return notice(ws, 'Số đồ đệ đã đầy.'), true;
       if ((a.level || 1) < LEVEL_MIN) return notice(ws, T('#等级不到15级')), true;
       if (st(a).auto) { bind(master, disciple); return true; }
@@ -222,7 +227,9 @@ module.exports = function ({ send, clients, roles, save, stats = () => ({}),
     else if (op === C.Leave) {
       q.end();
       const master = role(m.master);
-      if (!master) return result(ws, false), true;
+      if (!m.master) return result(ws, false), true;
+      // A master whose character was deleted leaves only the dangling id to clear.
+      if (!master) { m.master = 0; save(); sync(ws); return result(ws, true), true; }
       unlink(master, r); save(); syncPair(r); sync(ws);
       const p = online(master.id); if (p) sync(p);
       result(ws, true);
@@ -230,7 +237,9 @@ module.exports = function ({ send, clients, roles, save, stats = () => ({}),
     else if (op === C.Kick) {
       const target = q.i32(); q.end();
       const a = role(target);
-      if (!a || !entry(r, target)) return result(ws, false), true;
+      if (!entry(r, target)) return result(ws, false), true;
+      // A deleted disciple still holds a slot; drop the row.
+      if (!a) { m.disciples = m.disciples.filter(d => d.id !== target); save(); sync(ws); return result(ws, true), true; }
       unlink(r, a); save(); sync(ws);
       const p = online(target); if (p) sync(p);
       result(ws, true);
@@ -326,7 +335,7 @@ module.exports = function ({ send, clients, roles, save, stats = () => ({}),
 
   function bind(masterRole, discipleRole) {
     if (st(discipleRole).master || st(masterRole).disciples.length >= MAX_DISCIPLES) return false;
-    if (masterRole.id === discipleRole.id) return false;
+    if (masterRole.id === discipleRole.id || mutual(masterRole, discipleRole)) return false;
     st(masterRole).disciples.push({ id: discipleRole.id, title: '', exp: 0, prestige: 0 });
     st(discipleRole).master = masterRole.id;
     st(discipleRole).level = discipleRole.level || 1;
@@ -340,6 +349,13 @@ module.exports = function ({ send, clients, roles, save, stats = () => ({}),
     medicine: { id: medicineItemId, prestige: MEDICINE_PRESTIGE },
     login(ws) {
       const m = st(ws.role);
+      // Drop links to characters that no longer exist, so a deleted master or disciple does not
+      // block bái sư or hold a disciple slot forever.
+      const live = m.disciples.filter(d => role(d.id));
+      if ((m.master && !role(m.master)) || live.length !== m.disciples.length) {
+        if (m.master && !role(m.master)) m.master = 0;
+        m.disciples = live; save();
+      }
       // Solo play: with nobody else in the save, the stand-in master is what the candidate list offers.
       solo?.standIns(ws);
       if (accrue(ws.role)) save();

@@ -358,16 +358,21 @@ async function main() {
   const absent = fs.existsSync(ABSENT_FILE) ? new Set(readJson(ABSENT_FILE).paths) : new Set();
   const saveAbsent = () => { if (MODE === 'fetch') fs.writeFileSync(ABSENT_FILE, JSON.stringify({ about: 'CDN paths enumerated by server/scripts/fetch-assets.cjs that the CDN answers 404 for (build ' + BUILD + ').', paths: [...absent].sort() }, null, 0) + '\n'); };
 
+  // --from-misses only checks the logged paths, so it skips the full client/data/scene scan (the
+  // slow part: every chunk, every resolved-data table and every scene file).
   const strings = [];
-  for (const f of walk(path.join(H5, VER, 'src'), '.js')) strings.push(...chunkStrings(fs.readFileSync(f, 'utf8')));
-  harvestData();
-  const vdatFile = walk(path.join(H5, VER, 'data'), '.vdat')[0];
-  const vdat = vdatFile ? readJson(vdatFile) : { scenes: [] };
-  const sceneDir = path.join(ROOT, 'resolved-data/scene');
-  const byId = new Map(fs.readdirSync(sceneDir).map(f => readJson(path.join(sceneDir, f))).map(s => [s.id, s]));
-  for (const s of vdat.scenes) if (!byId.has(s.id)) byId.set(s.id, s);
-  const scenes = [...byId.values()];
-  const tables = [...new Set(strings.filter(s => /^data\/[\w-]+\.json$/.test(s)).map(s => s.slice(5)))].filter(t => t !== 'boot.json');
+  let vdat = { scenes: [] }, scenes = [], tables = [];
+  if (!FROM_MISSES) {
+    for (const f of walk(path.join(H5, VER, 'src'), '.js')) strings.push(...chunkStrings(fs.readFileSync(f, 'utf8')));
+    harvestData();
+    const vdatFile = walk(path.join(H5, VER, 'data'), '.vdat')[0];
+    if (vdatFile) vdat = readJson(vdatFile);
+    const sceneDir = path.join(ROOT, 'resolved-data/scene');
+    const byId = new Map(fs.readdirSync(sceneDir).map(f => readJson(path.join(sceneDir, f))).map(s => [s.id, s]));
+    for (const s of vdat.scenes) if (!byId.has(s.id)) byId.set(s.id, s);
+    scenes = [...byId.values()];
+    tables = [...new Set(strings.filter(s => /^data\/[\w-]+\.json$/.test(s)).map(s => s.slice(5)))].filter(t => t !== 'boot.json');
+  }
 
   let mapSizes = new Map(), probes = {};
   if (FROM_MISSES) for (const [rel, cat] of SRC.missEntries(ROOT)) add(cat, rel);

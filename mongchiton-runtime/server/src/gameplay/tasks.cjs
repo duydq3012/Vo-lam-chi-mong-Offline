@@ -48,7 +48,7 @@
 //   "publishDes", "unEndDes", "endDes", "targetDes": str [wire] (may hold {link#scene:..,npc:..}..{/link}),
 //   "dialogs": [{"type": 1 accept | 2 hand in | 3 talk, "npcId",
 //                "pages": [{"speakerId", "speakerName", "speakerIcon", "text", "reply"}]}] [wire],
-//   "repeat": "daily" [server, optional]  may be done again the next day (server local midnight),
+//   "repeat": "daily" [server, optional]  may be done again the next day (Vietnam, UTC+7, midnight),
 //   "source": str [server, optional]      where the definition was captured
 // }
 // Objective kinds (from the tracker in chunk-BL6TMPPL):
@@ -67,7 +67,9 @@
 //                player stands there.
 const fs=require('fs'),path=require('path');
 const catalogFile=path.join(__dirname,'../../data/tasks.json');
-const KINDS=new Set([1,2,3,8,9,51,52,53]),MAX_ACTIVE=30,NEAR=8;
+// NEAR matches the client's NPC dialog range (main.js mX = 9, Chebyshev): the dialog stays open up
+// to 9 tiles, so accept/talk/hand-in from it must be accepted that far too.
+const KINDS=new Set([1,2,3,8,9,51,52,53]),MAX_ACTIVE=30,NEAR=9;
 const ACT={accept:1,talk:2,complete:3,abandon:4};
 function init(r){return r.tasks ||= {active:{},completed:{}};}
 function writeNpc(w,n={}){w.i32(n.id||0).str(n.name||'').i32(n.sceneId||0).str(n.sceneName||'').i16(n.x||0).i16(n.y||0);}
@@ -110,16 +112,39 @@ function loadCatalog(layer=require('./volamcm-layer.cjs').read('tasks.json')){
  for(let n=-1;n!==extra.length;){n=extra.length;const have=new Set([...base,...extra].map(d=>d.id));extra=extra.filter(d=>!d.premise||have.has(d.premise));}
  return [...base,...extra];
 }
-function midnight(t){const d=new Date(t);d.setHours(0,0,0,0);return d.getTime();}
+// The last Vietnam (UTC+7) midnight at or before t, as the mall, feast, mentor and stall daily limits
+// use, so the dailies reset with them whatever the host's timezone.
+const VN=7*3600000,DAY=86400000;
+function midnight(t){const v=t+VN;return v-((v%DAY)+DAY)%DAY-VN;}
+// The loop-quest headers (3001 Nhiệm Vụ Tuần, 3002 Nhiệm Vụ Ngày) carry no objective and no reward:
+// their content comes from the client's looptask state (S 1960), which this server does not send.
+// Offered as they are, they finish at once and pay nothing, then never come back. LOCAL: such
+// empty loop-type (3, 5, 6) definitions stay in the catalog but are never offered until that loop
+// system exists.
+const placeholder=d=>[3,5,6].includes(d.type)&&!d.objectives.length&&!d.rewards.length&&!d.exp&&!d.copper;
 // onComplete(ws, definition) runs after a hand-in is recorded: the side quests whose reward is a
 // system rather than an item (508 Ám khí, 509 Cung, 510 Đan điền, all rewards:[]) are paid there.
-module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inventory,definitions,questDrops=[],now=Date.now,random=Math.random}){
- const defs=validate(definitions||loadCatalog());
+// A kill objective's captured point can sit far from where its monster actually spawns (Chiến Trường:
+// Loạn Quân 111 tiles off). The client's self-play fights around that point, so it would wait forever.
+// Points more than AIM_RANGE from every spawn of that monster on that map are moved, as sent to the
+// client, to the nearest spawn. LOCAL: only the point moves; the monster and its spawns stay captured.
+const AIM_RANGE=15;
+function aimAtSpawns(defs,spots){
+ const cache=new Map(),at=id=>{if(!cache.has(id))cache.set(id,spots(id)||[]);return cache.get(id);};
+ const aim=v=>{
+  if(v.kind!==1||!v.sceneId)return v;
+  const near=at(v.sceneId).filter(m=>m.cfgId===v.id).map(m=>[Math.max(Math.abs(m.x-v.x),Math.abs(m.y-v.y)),m]).sort((a,b)=>a[0]-b[0])[0];
+  return !near||near[0]<=AIM_RANGE?v:{...v,x:near[1].x,y:near[1].y};
+ };
+ return defs.map(d=>{const objectives=d.objectives.map(aim);return objectives.every((v,i)=>v===d.objectives[i])?d:{...d,objectives};});
+}
+module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inventory,definitions,questDrops=[],spots=()=>[],now=Date.now,random=Math.random}){
+ const defs=aimAtSpawns(validate(definitions||loadCatalog()),spots),dropped=new Set(defs.filter(placeholder).map(d=>d.id));
  const byId=new Map(defs.map(d=>[d.id,d]));
  const notice=(ws,text)=>send(ws,112,w=>w.u8(1).str(text));
  function near(r,id){return scenes.get(r.scene)?.npcs?.find(n=>n.id===id&&Math.max(Math.abs(n.x-r.x),Math.abs(n.y-r.y))<=NEAR);}
  function done(s,d){const t=s.completed[d.id];return !!t&&!(d.repeat==='daily'&&t<midnight(now()));}
- function available(r,d){const s=init(r);return !s.active[d.id]&&!done(s,d)&&r.level>=(d.level||0)&&(!d.upLevel||r.level<=d.upLevel)&&(!d.premise||!!s.completed[d.premise]);}
+ function available(r,d){const s=init(r);return !dropped.has(d.id)&&!s.active[d.id]&&!done(s,d)&&r.level>=(d.level||0)&&(!d.upLevel||r.level<=d.upLevel)&&(!d.premise||!!s.completed[d.premise]);}
  const held=(r,id)=>(r.inventory?.slots||[]).filter(it=>it.id===id&&it.slot>=100).reduce((n,it)=>n+it.count,0);
  function at(r,p){return p&&r.scene===p.sceneId&&Math.max(Math.abs(r.x-p.x),Math.abs(r.y-p.y))<=(p.radius??1);}
  function counts(r,d){const s=init(r).active[d.id];return d.objectives.map((v,i)=>{
@@ -133,6 +158,12 @@ module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inve
  // the client shows the "Cấp hoàn thành" line and holds the hand-in back itself.
  function ready(r,d){return r.level>=(d.endLevel||0)&&met(r,d);}
  const talkPending=(r,d,npc)=>{const c=counts(r,d);return d.objectives.some((v,i)=>v.kind===2&&v.id===npc&&c[i]<v.need);};
+ // Why the main story is stalled on the character's level, for the notice when Tự chơi goes training:
+ // a finished quest whose hand-in level is not reached, else the next main quest that needs a higher level.
+ function levelWait(r){const s=init(r),lv=r.level||1;
+  for(const id of Object.keys(s.active)){const d=byId.get(Number(id));if(d?.type===1&&lv<(d.endLevel||0)&&met(r,d))return {name:d.name,level:d.endLevel,handin:true};}
+  let next=null;for(const d of defs)if(d.type===1&&!s.active[d.id]&&!done(s,d)&&!dropped.has(d.id)&&lv<(d.level||0)&&(!d.premise||!!s.completed[d.premise])&&(!next||d.level<next.level))next=d;
+  return next?{name:next.name,level:next.level,handin:false}:null;}
  function stateOf(r,d){return init(r).active[d.id]?(met(r,d)?2:1):0;}
  function* unmet(r){for(const id of Object.keys(init(r).active)){const d=byId.get(Number(id));if(!d)continue;const c=counts(r,d);for(const [i,v]of d.objectives.entries())if(c[i]<v.need)yield v;}}
  // Does an active, unfinished objective ask the player to hold this item?
@@ -147,11 +178,13 @@ module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inve
  }return out;}
  function update(ws,d,state){const c=state===0||state>2?d.objectives.map(()=>0):counts(ws.role,d);send(ws,322,w=>{w.i32(d.id).u8(state).u8(c.length);for(const n of c)w.i32(n);});}
  function info(ws,d){send(ws,321,w=>writeInfo(w,d));}
- function marks(ws){const r=ws.role,s=init(r),m=new Map();for(const d of defs){if(available(r,d))m.set(d.acceptNpc.id,1);if(s.active[d.id]&&ready(r,d))m.set(d.endNpc.id,2);}send(ws,323,w=>{w.u16(m.size);for(const [id,mark]of m)w.i32(id).u8(mark);});}
+ function marks(ws){const r=ws.role,s=init(r),m=new Map();for(const d of defs){if(s.active[d.id]&&ready(r,d))m.set(d.endNpc.id,2);else if(available(r,d)&&m.get(d.acceptNpc.id)!==2)m.set(d.acceptNpc.id,1);}send(ws,323,w=>{w.u16(m.size);for(const [id,mark]of m)w.i32(id).u8(mark);});}
  // Sends every active or acceptable quest, and removes from the client what is neither any more
  // (an admin edit, a daily reset), since the client only drops a quest on update state 3 or 4.
  function sync(ws){
   const r=ws.role,s=init(r),shown=new Set();
+  // A placeholder accepted before it was left out would hold a quest slot for good.
+  for(const id of Object.keys(s.active))if(dropped.has(Number(id)))delete s.active[id];
   for(const d of defs)if(s.active[d.id]||available(r,d)){info(ws,d);update(ws,d,stateOf(r,d));shown.add(d.id);}
   for(const id of ws.taskShown||[])if(!shown.has(id)&&byId.has(id))update(ws,byId.get(id),s.completed[id]?3:4);
   ws.taskShown=shown;ws.taskCounts={};marks(ws);
@@ -248,6 +281,6 @@ module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inve
  }
  // Per-tick: objectives counted from owned state (bag, stable, position) change without a packet.
  function refresh(ws){const s=init(ws.role);ws.taskCounts ||= {};let changed=false;for(const id of Object.keys(s.active)){const d=byId.get(Number(id));if(!d)continue;const signature=JSON.stringify([counts(ws.role,d),ready(ws.role,d)]);if(ws.taskCounts[id]!==signature){ws.taskCounts[id]=signature;update(ws,d,stateOf(ws.role,d));changed=true;}}if(changed){save();marks(ws);}}
- return {init,handle,sync,event,refresh,needsItem,targets,openObjectives,login(ws){send(ws,325,w=>w.u8(ws.role.party||0));sync(ws);},definitions:defs};
+ return {init,handle,sync,event,refresh,needsItem,targets,openObjectives,levelWait,login(ws){send(ws,325,w=>w.u8(ws.role.party||0));sync(ws);},definitions:defs};
 };
-module.exports.init=init;module.exports.writeInfo=writeInfo;module.exports.validate=validate;module.exports.KINDS=KINDS;module.exports.loadCatalog=loadCatalog;
+module.exports.init=init;module.exports.writeInfo=writeInfo;module.exports.validate=validate;module.exports.KINDS=KINDS;module.exports.loadCatalog=loadCatalog;module.exports.aimAtSpawns=aimAtSpawns;

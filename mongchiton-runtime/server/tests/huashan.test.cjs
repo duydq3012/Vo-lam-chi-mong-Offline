@@ -49,7 +49,7 @@ function harness(count = 3, overrides = {}, opts = {}) {
     transfer: (ws, scene) => { ws.role.scene = scene; ws.role.x = 80; ws.role.y = 75; return true; },
     guildOf: opts.guildOf,
     earn: opts.earn,
-    hurt: (ws, target, amount) => { hits.push({ target, amount }); return !!opts.lethal; },
+    hurt: (target, amount, by) => { hits.push({ target, amount, by }); return !!opts.lethal; },
     maxHp: () => 10000,
     now: () => clock,
     random: opts.random || (() => 0.5),            // 0.5 → no scatter offset

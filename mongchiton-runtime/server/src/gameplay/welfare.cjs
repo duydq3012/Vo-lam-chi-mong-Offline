@@ -22,10 +22,9 @@
 // Reset, thresholds, reward lists and giftcode contents are LOCAL rules in server/data/welfare.json
 // and server/data/giftcodes.json (both carry a `source` string saying so). Điểm danh and quà online
 // persist on `role.welfare`; giftcode redemptions are once per account (scanned across the account's
-// roles). Box / Active / Benefit / Pending / Affiche are decoded but out of this task's scope, so
-// their requests are answered with a well-formed empty/closed response (the panel shows an empty tab
-// instead of hanging) — see the report.
-const fs = require('fs'), path = require('path');
+// roles). Năng động (Active/ActiveCheck/ChestClaim), hộp quà online (Box/BoxClaim), quà chưa nhận
+// (Pending/PendingTake) and the quà tân thủ level mails run on the same LOCAL config; Benefit and
+// Affiche answer with a well-formed empty response.
 const C = { SignInfo: 530, SignCheck: 531, SignClaim: 532, OnlineInfo: 533, LoginClaim: 534, BoxClaim: 535,
   ActiveInfo: 536, ActiveCheck: 537, ChestClaim: 538, BenefitInfo: 539, CodeCheck: 540, CodeRedeem: 541,
   PendingTake: 542, Affiche: 543 };
@@ -33,8 +32,8 @@ const S = { Sign: 550, Online: 551, Box: 552, Active: 553, Benefit: 554, Code: 5
   Pending: 557, Hint: 558, Affiche: 559, Open: 560 };
 // Hint bit flags (chunk-MN4IK5S6: sign/active/login/pending/box).
 const HINT = { sign: 0x1, active: 0x2, login: 0x4, pending: 0x8, box: 0x10 };
-const configFile = path.join(__dirname, '../../data/welfare.json');
-const codesFile = path.join(__dirname, '../../data/giftcodes.json');
+// The shared objects that admin edits replace in place (server/src/config/store.cjs).
+const settings = require('../config/store.cjs');
 
 function monthKey(t) { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}`; }
 function dayKey(t) { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
@@ -44,11 +43,20 @@ function daysInMonth(t) { const d = new Date(t); return new Date(d.getFullYear()
 function popcount(mask) { let n = 0; for (let i = 1; i <= 31; i++) if (mask & (1 << i)) n++; return n; }
 
 module.exports = function welfare({ send, save, grant, onChange = () => {}, itemDefs = require('./inventory.cjs').itemDefinitions,
-  roles = () => [], now = Date.now, config = JSON.parse(fs.readFileSync(configFile)), codes = JSON.parse(fs.readFileSync(codesFile)).codes }) {
+  roles = () => [], mail = null, random = Math.random, now = Date.now, config = settings.get('welfare'), codes: givenCodes }) {
   const defs = new Map(itemDefs.map(d => [d.id, d]));
-  const signTiers = config.sign?.tiers || [], signDaily = config.sign?.daily || [];
-  const onlineTiers = config.online?.tiers || [], loginTiers = config.online?.logins || [];
-  const codeMap = new Map(Object.entries(codes || {}).map(([k, v]) => [k.toUpperCase(), v]));
+  // Derived views of the config, rebuilt when an admin edit lands (only for the shared default objects).
+  let signTiers, signDaily, onlineTiers, loginTiers, codeMap, activeCfg, boxCfg;
+  function derive() {
+    signTiers = config.sign?.tiers || []; signDaily = config.sign?.daily || [];
+    onlineTiers = config.online?.tiers || []; loginTiers = config.online?.logins || [];
+    activeCfg = config.active || { tasks: [], chests: [] }; boxCfg = config.box || { pool: [] };
+    const codes = givenCodes || settings.get('giftcodes').codes;
+    codeMap = new Map(Object.entries(codes || {}).map(([k, v]) => [k.toUpperCase(), v]));
+  }
+  derive();
+  if (config === settings.get('welfare')) settings.onChange('welfare', derive);
+  if (!givenCodes) settings.onChange('giftcodes', derive);
   const notice = (ws, text) => send(ws, 112, w => w.u8(1).str(text));
 
   function init(r) {
@@ -56,6 +64,9 @@ module.exports = function welfare({ send, save, grant, onChange = () => {}, item
     w.sign ||= { month: '', mask: 0, claimed: {} };
     w.online ||= { day: '', seconds: 0, tiers: {}, loginDate: '', loginTotal: 0, logins: {} };
     w.codes ||= {};
+    w.daily ||= { key: '' };
+    w.pending ||= [];
+    w.newbie ||= {};
     return w;
   }
   // Server-local monthly reset for điểm danh.
@@ -134,9 +145,10 @@ module.exports = function welfare({ send, save, grant, onChange = () => {}, item
     w.online.seconds += secs;
     let granted = false;
     for (const tier of onlineTiers)
-      if (!w.online.tiers[tier.minutes] && w.online.seconds >= tier.minutes * 60 && grantAll(ws, tier.rewards)) {
+      if (!w.online.tiers[tier.minutes] && w.online.seconds >= tier.minutes * 60) {
         w.online.tiers[tier.minutes] = true; granted = true;
-        notice(ws, `Nhận quà online ${tier.minutes} phút!`);
+        if (grantAll(ws, tier.rewards)) notice(ws, `Nhận quà online ${tier.minutes} phút!`);
+        else { keep(ws, tier.rewards); notice(ws, `Túi đầy: quà online ${tier.minutes} phút nằm ở Quà chưa nhận.`); }
       }
     if (granted) { save(); onChange(ws); sendOnline(ws); sendHint(ws); }
   }
@@ -158,14 +170,42 @@ module.exports = function welfare({ send, save, grant, onChange = () => {}, item
     if (r.welfare?.codes?.[code]) return true;
     return roles().some(x => x.account && x.account === r.account && x.welfare?.codes?.[code]);
   }
+  // Accounts that have redeemed a code (a code is once per account).
+  function usedBy(code) { return new Set(roles().filter(x => x.welfare?.codes?.[code]).map(x => x.account ?? x.id)).size; }
+  // The giftcode form lives in the gift-event panel (chunk-HGOYDMSI `Qt`, m-phuc-loi `aX`): its
+  // Giftcode tab asks C1241 Info for event 9100000 and only shows the code box for a content row of
+  // view 64 that carries a code object; the row's code id comes back as CodeRedeem's eventId.
+  // The row's text, desc and howTo are LOCAL wording; one generic row serves every admin code, so
+  // `claimed` stays 0 (a redeemed code is refused per account in codeRedeem instead).
+  const GIFT = { List: 1240, Info: 1241, SList: 1260, SInfo: 1261, CODE_EVENT: 9100000, VIEW_CODE: 64, CODE_ID: 1 };
+  function giftList(ws, tab) {
+    // No limited-time gift events are run here: tab echo, empty desc, no events, no NPC links.
+    send(ws, GIFT.SList, wr => wr.i32(tab).str('').u16(0).u16(0));
+  }
+  function giftInfo(ws, eventId) {
+    send(ws, GIFT.SInfo, wr => {
+      wr.i32(eventId);
+      if (eventId !== GIFT.CODE_EVENT) { wr.u16(0); return; }
+      wr.u16(1).i32(eventId).u8(GIFT.VIEW_CODE).str('Giftcode');
+      wr.i32(GIFT.CODE_ID).str('Nhập mã quà tặng để nhận thưởng.')
+        .str('Nhập mã vào ô Mã số rồi bấm Nhận thưởng. Mỗi mã chỉ nhận được một lần cho mỗi tài khoản.')
+        .str('').u32(0).u32(0).u32(Math.floor(now() / 1000)).u8(0).str('');
+      wr.u8(0);                                         // awards: each code grants its own rewards
+    });
+  }
   function codeRedeem(ws, raw, eventId) {
     const r = ws.role, w = init(r), code = String(raw || '').trim().toUpperCase();
     if (!code) { notice(ws, 'Hãy nhập mã thẻ quà tặng.'); return; }
     const def = codeMap.get(code);
     if (!def) { notice(ws, 'Mã quà tặng không tồn tại hoặc đã hết hạn.'); return; }
+    // Optional limits set in the admin panel: expires (YYYY-MM-DD, last valid day, server-local) and
+    // maxUses (accounts across the whole server).
+    if (def.expires && now() > new Date(`${def.expires}T23:59:59`).getTime()) { notice(ws, 'Mã quà tặng không tồn tại hoặc đã hết hạn.'); return; }
     if (redeemed(r, code)) { notice(ws, 'Mã quà tặng này tài khoản của bạn đã nhận rồi.'); return; }
+    if (def.maxUses && usedBy(code) >= def.maxUses) { notice(ws, 'Mã quà tặng đã hết lượt sử dụng.'); return; }
     const copper = def.copper || 0, gold = def.gold || 0, items = def.items || [];
     if (copper && !Number.isSafeInteger((r.copper || 0) + copper)) { notice(ws, 'Vượt giới hạn tiền đồng.'); return; }
+    if (gold && !Number.isSafeInteger((r.wallet?.gold || 0) + gold)) { notice(ws, 'Vượt giới hạn tpoint.'); return; }
     // Stage items so a full bag refuses atomically.
     const staged = JSON.parse(JSON.stringify(r));
     for (const it of items) if (!grant(staged, it.id, it.count)) { notice(ws, 'Túi đồ đã đầy, hãy dọn bớt rồi nhập lại mã.'); return; }
@@ -180,11 +220,104 @@ module.exports = function welfare({ send, save, grant, onChange = () => {}, item
     void eventId;
   }
 
-  // --- empty/closed answers for the out-of-scope welfare tabs ------------------------------------
-  const sendBox = ws => send(ws, S.Box, w => w.u8(0).i32(0));
-  const sendActive = ws => send(ws, S.Active, w => w.i32(0).i32(0).u8(0).u8(0).u8(0).u16(0).u8(0));
+  // --- năng động / hộp quà online / quà chưa nhận -------------------------------------------------
+  // Per-day counters, reset on the server-local day.
+  function day(w, t) {
+    const key = dayKey(t);
+    if (w.daily.key !== key) w.daily = { key, check: 0, kill: 0, task: 0, box: 0, chests: {} };
+    return w.daily;
+  }
+  // Hooks from the rest of gameplay: kills, quests handed in.
+  function count(ws, track, n = 1) { if (ws.role) { const w = init(ws.role); day(w, now())[track] = (day(w, now())[track] || 0) + n; } }
+  function progress(w, track, t) {
+    if (track === 'sign') return w.sign.mask & (1 << new Date(t).getDate()) ? 1 : 0;
+    if (track === 'online') return Math.floor(w.online.seconds / 60);
+    return day(w, t)[track] || 0;
+  }
+  function score(w, t) {
+    return activeCfg.tasks.reduce((n, task) => n + (progress(w, task.track, t) >= task.max ? task.score : 0), 0);
+  }
+  const maxScore = () => activeCfg.tasks.reduce((n, task) => n + task.score, 0);
+  const chestState = (w, i, t) => (day(w, t).chests[i] ? 2 : score(w, t) >= activeCfg.chests[i].need ? 1 : 0);
+  function sendActive(ws) {
+    const w = init(ws.role), t = now(); refreshSign(w, t); refreshOnline(w, t);
+    const d = day(w, t);
+    send(ws, S.Active, wr => {
+      wr.i32(score(w, t)).i32(maxScore()).u8(0).u8(d.check ? 1 : 0).u8(((new Date(t).getDay() + 6) % 7) + 1).u16(activeCfg.tasks.length);
+      for (const task of activeCfg.tasks) wr.str(task.name).str(task.tip || '').u16(Math.min(progress(w, task.track, t), task.max)).u16(task.max).u16(task.score);
+      wr.u8(activeCfg.chests.length);
+      activeCfg.chests.forEach((c, i) => { reward(wr, c.reward); wr.i32(c.need).u8(chestState(w, i, t)); });
+    });
+  }
+  function activeCheck(ws) {
+    const w = init(ws.role), d = day(w, now());
+    if (!d.check) { d.check = 1; save(); notice(ws, 'Báo danh năng động thành công.'); }
+    sendActive(ws); sendHint(ws);
+  }
+  function chestClaim(ws, index) {
+    const w = init(ws.role), t = now(), i = index - 1, c = activeCfg.chests[i];
+    if (!c || chestState(w, i, t) !== 1) notice(ws, c && chestState(w, i, t) === 2 ? 'Rương này đã mở.' : 'Chưa đủ điểm năng động.');
+    else if (!grantAll(ws, [c.reward])) notice(ws, 'Túi đồ đã đầy, không thể mở rương.');
+    else { day(w, t).chests[i] = 1; save(); onChange(ws); notice(ws, `Mở rương năng động ${c.need} điểm.`); }
+    sendActive(ws); sendHint(ws);
+  }
+  // Hộp quà online: has = boxes left today; cd = seconds of online time until the next one.
+  function boxState(w, t) {
+    refreshOnline(w, t);
+    const taken = day(w, t).box || 0, per = boxCfg.perDay || 0, every = (boxCfg.everyMinutes || 20) * 60;
+    if (taken >= per) return { has: 0, cd: 0 };
+    return { has: 1, cd: Math.max(0, (taken + 1) * every - w.online.seconds) };
+  }
+  const sendBox = ws => { const b = boxState(init(ws.role), now()); send(ws, S.Box, w => w.u8(b.has).i32(b.cd)); };
+  function boxRoll(r) {
+    const total = boxCfg.pool.reduce((n, x) => n + x.weight, 0);
+    let roll = random() * total;
+    const row = boxCfg.pool.find(x => (roll -= x.weight) < 0) || boxCfg.pool[0];
+    if (!row.potion) return { id: row.id, count: row.count };
+    const tiers = boxCfg.potions[row.potion].filter(([lv]) => lv <= (r.level || 1));
+    return { id: tiers.at(-1)[1], count: row.count };
+  }
+  function boxClaim(ws) {
+    const w = init(ws.role), t = now(), b = boxState(w, t);
+    if (!b.has) notice(ws, 'Hôm nay đã nhận hết hộp quà online.');
+    else if (b.cd > 0) notice(ws, `Còn ${Math.ceil(b.cd / 60)} phút nữa mới nhận được hộp quà online.`);
+    else {
+      const rw = boxRoll(ws.role);
+      if (!grantAll(ws, [rw])) notice(ws, 'Túi đồ đã đầy, hãy dọn chỗ rồi nhận hộp quà online.');
+      else { day(w, t).box = (day(w, t).box || 0) + 1; save(); onChange(ws); notice(ws, `Hộp quà online: ${defs.get(rw.id)?.name || rw.id} x${rw.count}.`); }
+    }
+    sendBox(ws); sendHint(ws);
+  }
+  // Quà chưa nhận: rewards held back for a full bag.
+  function keep(ws, rewards) { const w = init(ws.role); for (const rw of rewards) w.pending.push({ id: rw.id, count: rw.count }); save(); sendPending(ws); }
+  function pendingTake(ws, id) {
+    const w = init(ws.role), i = w.pending.findIndex(x => x.id === id);
+    if (i < 0) notice(ws, 'Không còn quà này.');
+    else if (!grantAll(ws, [w.pending[i]])) notice(ws, 'Túi đồ đã đầy, hãy dọn chỗ rồi nhận.');
+    else { w.pending.splice(i, 1); save(); onChange(ws); }
+    sendPending(ws); sendHint(ws);
+  }
+  // Quà tân thủ: one system mail per level milestone (level 1 = first login), so a full bag loses nothing.
+  function newbie(ws) {
+    if (!mail) return;
+    const r = ws.role, w = init(r);
+    // A character that already passed some milestones before this existed is not paid them in one go.
+    if (!w.newbie.since) {
+      w.newbie.since = now();
+      if ((r.level || 1) > 1) for (const g of config.newbie?.gifts || []) if (g.level <= r.level) w.newbie[g.level] = 'before';
+      save();
+    }
+    for (const g of config.newbie?.gifts || []) {
+      if ((r.level || 1) < g.level || w.newbie[g.level]) continue;
+      w.newbie[g.level] = now();
+      // A row with `sect` gives the piece of the role's own sect ({ "1": id, ... } by role.party).
+      const items = g.items.map(it => ({ id: it.sect ? it.sect[r.party] : it.id, count: it.count, bind: true })).filter(it => it.id);
+      mail.deliver(r, { from: 'Hệ thống', title: g.title, body: g.body, copper: g.copper || 0, items });
+      save();
+    }
+  }
   const sendBenefit = ws => send(ws, S.Benefit, w => w.f64(0).i32(0).i32(0).i32(0).i32(0).i32(0).u8(0));
-  const sendPending = ws => send(ws, S.Pending, w => w.u16(0));
+  const sendPending = ws => { const list = init(ws.role).pending; send(ws, S.Pending, w => { w.u16(list.length); for (const rw of list) reward(w, rw); }); };
   const sendAffiche = ws => send(ws, S.Affiche, w => w.u8(0));
 
   function hintFlags(ws) {
@@ -193,6 +326,9 @@ module.exports = function welfare({ send, save, grant, onChange = () => {}, item
     const today = new Date(t).getDate();
     if (!(w.sign.mask & (1 << today)) || signTiers.some(x => signState(w, x) === 1)) flags |= HINT.sign;
     if (loginTiers.some(x => loginState(w, x) === 1)) flags |= HINT.login;
+    if (!day(w, t).check || activeCfg.chests.some((c, i) => chestState(w, i, t) === 1)) flags |= HINT.active;
+    if (w.pending.length) flags |= HINT.pending;
+    const b = boxState(w, t); if (b.has && !b.cd) flags |= HINT.box;
     return flags;
   }
   function sendHint(ws) { send(ws, S.Hint, w => w.u8(hintFlags(ws))); }
@@ -204,24 +340,70 @@ module.exports = function welfare({ send, save, grant, onChange = () => {}, item
     return true;
   }
 
+  // Trợ Chiến › Thu Lộc: the free gifts that can be taken right now, and taking them all at once.
+  // Source flags (local numbering, display-only on the client): 1 daily check-in, 2 check-in
+  // milestones, 4 login-day gifts. Online-time tiers are granted by `accrue` on their own.
+  const THU_LOC = [[1, 'Điểm danh hằng ngày'], [2, 'Mốc điểm danh tháng'], [4, 'Quà đăng nhập tuần']];
+  function claimable(ws) {
+    const w = init(ws.role), t = now(); refreshSign(w, t); refreshOnline(w, t);
+    const ready = { 1: !(w.sign.mask & (1 << new Date(t).getDate())) && signDaily.length > 0,
+      2: signTiers.some(x => signState(w, x) === 1), 4: loginTiers.some(x => loginState(w, x) === 1) };
+    return THU_LOC.map(([flag, name]) => ({ flag, name, ready: ready[flag], detail: ready[flag] ? 'Có quà' : 'Đã nhận' }));
+  }
+  function autoClaim(ws, mask = 7, { manual = false } = {}) {
+    const w = init(ws.role), t = now(); refreshSign(w, t); refreshOnline(w, t);
+    const got = [], take = (source, rewards) => { if (!grantAll(ws, rewards)) return false; for (const rw of rewards) got.push({ source, id: rw.id, count: rw.count }); return true; };
+    const bit = 1 << new Date(t).getDate();
+    let full = false;
+    if (mask & 1 && !(w.sign.mask & bit) && signDaily.length) {
+      if (take('Điểm danh', signDaily)) w.sign.mask = (w.sign.mask | bit) >>> 0; else full = true;
+    }
+    if (mask & 2) for (const tier of signTiers)
+      if (signState(w, tier) === 1) { if (take(`Mốc ${tier.day} ngày`, tier.rewards)) w.sign.claimed[tier.day] = t; else full = true; }
+    if (mask & 4) for (const tier of loginTiers)
+      if (loginState(w, tier) === 1) { if (take(`Đăng nhập ngày ${tier.day}`, tier.rewards)) w.online.logins[tier.day] = t; else full = true; }
+    // The automatic pass reruns every housekeeping minute while a gift stays ready, so a full bag
+    // is reported once per socket per day; an explicit claim (`manual`) always reports it.
+    if (full && (manual || ws.thuLocFullDay !== dayKey(t))) { ws.thuLocFullDay = dayKey(t); notice(ws, 'Thu Lộc: túi đồ đã đầy, còn quà chưa nhận.'); }
+    if (got.length) { save(); onChange(ws); sendHint(ws); }
+    return got;
+  }
+
+  // Login-day count: each server-local day the role is seen counts once, whether it logs in that
+  // day or is still online from the day before. Returns true when it counted a new day.
+  function countLoginDay(w, t) {
+    const today = dayKey(t);
+    if (w.online.loginDate === today) return false;
+    w.online.loginDate = today; w.online.loginTotal++; save();
+    return true;
+  }
   function login(ws) {
     const w = init(ws.role), t = now();
     refreshSign(w, t); refreshOnline(w, t);
-    const today = dayKey(t);
-    if (w.online.loginDate !== today) { w.online.loginDate = today; w.online.loginTotal++; save(); }
+    countLoginDay(w, t);
     ws.welfareAt = t;
+    newbie(ws);
     sendHint(ws);
   }
-  function tick(ws) { accrue(ws); }
+  function tick(ws) {
+    if (ws.ready && ws.role && countLoginDay(init(ws.role), now())) sendHint(ws);
+    accrue(ws);
+    if (ws.ready && ws.role && now() >= (ws.newbieAt || 0)) { ws.newbieAt = now() + 10000; newbie(ws); }
+  }
 
   function handle(ws, id, b) {
+    if (id === GIFT.List || id === GIFT.Info) {
+      if (b.length !== 4) throw Error('welfare length');
+      if (ws.ready && ws.role) (id === GIFT.List ? giftList : giftInfo)(ws, b.readInt32BE(0));
+      return true;
+    }
     if (!Object.values(C).includes(id)) return false;
     if (!ws.ready || !ws.role) return true;
     switch (id) {
       case C.SignInfo: sendSign(ws); break;
       case C.SignCheck: signCheck(ws); break;
       case C.SignClaim: if (b.length !== 4) throw Error('welfare length'); signClaim(ws, b.readInt32BE(0)); break;
-      case C.OnlineInfo: sendOnline(ws); break;
+      case C.OnlineInfo: sendOnline(ws); sendBox(ws); sendPending(ws); break;
       case C.LoginClaim: if (b.length !== 4) throw Error('welfare length'); loginClaim(ws, b.readInt32BE(0)); break;
       case C.CodeRedeem: {
         if (b.length < 2) throw Error('welfare length');
@@ -230,19 +412,20 @@ module.exports = function welfare({ send, save, grant, onChange = () => {}, item
         codeRedeem(ws, b.toString('utf8', 2, 2 + n), b.readInt32BE(2 + n)); break;
       }
       case C.CodeCheck: break;                            // query only; nothing to push for the local build
-      case C.BoxClaim: sendBox(ws); break;
-      case C.ActiveInfo: case C.ActiveCheck: sendActive(ws); sendHint(ws); break;
-      case C.ChestClaim: sendActive(ws); break;
+      case C.BoxClaim: boxClaim(ws); break;
+      case C.ActiveInfo: sendActive(ws); sendHint(ws); break;
+      case C.ActiveCheck: activeCheck(ws); break;
+      case C.ChestClaim: if (b.length !== 1) throw Error('welfare length'); chestClaim(ws, b[0]); break;
       case C.BenefitInfo: sendBenefit(ws); break;
-      case C.PendingTake: sendPending(ws); break;
+      case C.PendingTake: if (b.length !== 4) throw Error('welfare length'); pendingTake(ws, b.readInt32BE(0)); break;
       case C.Affiche: sendAffiche(ws); break;
       default: return false;
     }
     return true;
   }
 
-  return { init, handle, login, tick, accrue, sendSign, sendOnline, sendHint, definitions: { config, codes: codeMap }, C, S };
+  return { init, handle, login, tick, accrue, sendSign, sendOnline, sendHint, claimable, autoClaim, count, sendActive, sendBox, definitions: { config, get codes() { return codeMap; } }, C, S };
 };
-module.exports.packets = { sizes: { 530: 0, 531: 0, 532: 4, 533: 0, 534: 4, 535: 0, 536: 0, 537: 0, 538: 1, 539: 0, 542: 4, 543: 0 } };
+module.exports.packets = { sizes: { 530: 0, 531: 0, 532: 4, 533: 0, 534: 4, 535: 0, 536: 0, 537: 0, 538: 1, 539: 0, 542: 4, 543: 0, 1240: 4, 1241: 4 } };
 module.exports.C = { SignInfo: 530, SignCheck: 531, SignClaim: 532, OnlineInfo: 533, LoginClaim: 534, BoxClaim: 535, ActiveInfo: 536, ActiveCheck: 537, ChestClaim: 538, BenefitInfo: 539, CodeCheck: 540, CodeRedeem: 541, PendingTake: 542, Affiche: 543 };
 module.exports.S = { Sign: 550, Online: 551, Box: 552, Active: 553, Benefit: 554, Code: 555, CodeDone: 556, Pending: 557, Hint: 558, Affiche: 559, Open: 560 };

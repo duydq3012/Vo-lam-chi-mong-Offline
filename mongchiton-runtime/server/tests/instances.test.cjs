@@ -198,7 +198,8 @@ test('timer expiry returns everyone to the entrance and destroys the copy',t=>{
  }finally{h.close();}
 });
 
-test('leaving through the exit portal or logging out empties and removes the copy; re-login lands at the entrance',()=>{
+test('leaving through the exit portal or logging out empties and removes the copy; re-login lands at the entrance',t=>{
+ t.mock.timers.enable({apis:['Date','setTimeout'],now:new Date(2026,11,4,10,0,0)});
  const h=harness();
  try{
   const a=h.player('A',{x:60,y:69});h.enter(a,boss);const key=a.place.key;
@@ -207,9 +208,11 @@ test('leaving through the exit portal or logging out empties and removes the cop
   h.game.handle(a,10051,body(w=>w.i16(exit.x).i16(exit.y)));h.game.instances.sweep();h.settle();
   assert.deepEqual([a.role.scene,a.role.x,a.role.y],[20002,60,69]);
   assert.equal(h.world.instances.has(key),false);assert.equal(h.game.instances.runs.size,0);
-  // Disconnect inside: the copy is removed, the saved role wakes up at the entrance.
+  // Disconnect inside: the copy waits out the rejoin grace, then is removed; the saved role wakes up at the entrance.
   const b=h.player('B',{x:61,y:70});h.enter(b,boss);const bkey=b.place.key;
   b.readyState=3;h.world.remove(b.entity);h.clients.delete(b);h.game.instances.sweep();
+  assert.equal(h.game.instances.runs.size,1,'copy held open for a reconnect');
+  t.mock.timers.tick(catalog.rejoinGraceSecs*1000);h.game.instances.sweep();
   assert.equal(h.world.instances.has(bkey),false);assert.equal(h.game.instances.runs.size,0);
   assert.equal(b.role.scene,20198);
   h.game.instances.login(b.role);

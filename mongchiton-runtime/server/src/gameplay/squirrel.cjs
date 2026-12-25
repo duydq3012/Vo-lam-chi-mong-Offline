@@ -59,7 +59,10 @@ function spend(r, id, n) {
   return true;
 }
 
-module.exports = function createSquirrel({ send, save = () => {}, grant = () => false, onChange = () => {}, defs = () => {}, now = Date.now, pools = loadPools(), random = Math.random }) {
+module.exports = function createSquirrel({ send, save = () => {}, grant = () => false, onChange = () => {}, defs = () => {}, now = Date.now, pools: givenPools, random = Math.random }) {
+  // The live table follows admin edits (server/src/config/store.cjs); a test may pass its own pools.
+  let pools = givenPools || loadPools();
+  if (!givenPools) require('../config/store.cjs').onChange('squirrel', () => { pools = loadPools(); });
   const notice = (ws, text) => send(ws, 112, (w) => w.u8(1).str(text));
   // r.squirrel = { pending: {box,awards,hit}|null, friend: {day,points,claimed[5]} }; day rolls over lazily.
   const today = () => new Date(now() + DAY_OFFSET_MS).toISOString().slice(0, 10);

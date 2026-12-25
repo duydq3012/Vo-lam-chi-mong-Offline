@@ -31,7 +31,7 @@ test('real gameplay applies shared acupoint buff after hit and blocks cast while
  try{game.init(ws.role);ws.entity={id:ws.role.id,scene:20001,x:90,y:94,peer:ws};world.add(ws.entity);game.dummy(ws);
  const dummy=world.instance(20001).entities.get(500001);const cast=Buffer.alloc(8);cast.writeInt32BE(51012);cast.writeUInt32BE(500001,4);
  game.handle(ws,200,cast);assert.equal(game.effects.blocked(dummy),true);assert.ok(packets.some(p=>p.id===611&&p.b.readUInt32BE()===500001));
- const count=packets.length;game.handle(ws,200,cast);assert.equal(packets.length,count);
+ const count=packets.length;game.handle(ws,200,cast);assert.deepEqual(packets.slice(count).map(p=>p.id),[215],'a cast on cooldown only gets the S215 refusal');
  game.effects.apply(ws.entity,{id:53010,icon:3151,name:'test',desc:'test',duration:1000,status:1});ws.role.combat.castUntil=0;ws.role.combat.cooldowns[51012]=0;
  const before=packets.length;game.handle(ws,200,cast);assert.equal(packets.length,before);
  }finally{game.effects.close();}

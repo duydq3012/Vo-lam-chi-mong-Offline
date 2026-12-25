@@ -23,6 +23,8 @@ const meridianCfg = require('../../data/meridian.json');
 const itemBuffRules = require('../gameplay/item-buffs.cjs');
 const { ACTIONS, AdminError, int, TRAINING_STANCES, upgradeItems, kungfuSummary, weaponSummary, POINT_NAMES, HEAD_MIN, HEAD_MAX, GUILD_RANKS, taskDefinitions, gearSets } = require('./actions.cjs');
 const { grantable, SKILL_GROUPS } = require('./vip.cjs');
+const settings = require('../config/store.cjs');
+const { validate: checkConfig } = require('../config/validate.cjs');
 
 const PAGE = path.join(__dirname, '../../public/admin.html');
 const MIN_TOKEN = 16;
@@ -146,9 +148,12 @@ module.exports = function createAdmin({
   }
   const authorized = given => open || crypto.timingSafeEqual(digest(given), expected);
 
-  async function body(req) {
-    let raw = '';
-    for await (const chunk of req) { raw += chunk; if (raw.length > 65536) throw new AdminError('Dữ liệu quá lớn.'); }
+  async function body(req, limit = 65536) {
+    // Decode once at the end: a UTF-8 character split across two chunks must not become U+FFFD.
+    const parts = [];
+    let size = 0;
+    for await (const chunk of req) { size += chunk.length; if (size > limit) throw new AdminError('Dữ liệu quá lớn.'); parts.push(chunk); }
+    const raw = Buffer.concat(parts).toString('utf8');
     if (!raw) return {};
     let b;
     try { b = JSON.parse(raw); } catch { throw new AdminError('JSON không hợp lệ.'); }
@@ -248,6 +253,84 @@ module.exports = function createAdmin({
       (own ? (founder ? `; bang ${own.name} do nhân vật này lập nên đã giải tán` : `; đã rút khỏi bang ${own.name}`) : '') + '.';
   }
 
+  // --- server settings (server/src/config) ------------------------------------------------------
+  const CONFIG_LIMIT = 4 * 1024 * 1024;
+  const configCtx = () => ({ items: itemById });
+  function configEntry(name) {
+    const e = settings.registry.byName.get(name);
+    if (!e) throw new AdminError('Không có cấu hình này.');
+    return e;
+  }
+  function configInfo(e) {
+    return { ...e, overridden: settings.overridden(e.name), last: settings.lastChange(e.name) };
+  }
+  function checked(name, value) {
+    const { errors, value: clean } = checkConfig(name, value, settings.defaults(name), configCtx());
+    return { errors, clean };
+  }
+  // Accounts that redeemed each giftcode (a code is once per account).
+  function codeUsage() {
+    const out = {};
+    for (const r of roles()) for (const code of Object.keys(r.welfare?.codes || {})) (out[code] ||= new Set()).add(r.account ?? r.id);
+    return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.size]));
+  }
+  // Rolls the live drop tables N times for one monster level, with a stub drops instance (no world).
+  let dropSim = null;
+  function simulate(b) {
+    const level = int(b.level ?? 1, 1, 200, 'Cấp quái');
+    const kills = int(b.kills ?? 1000, 1, 100000, 'Số con');
+    const party = int(b.party ?? 0, 0, 6, 'Phái');
+    const boss = b.boss === true;
+    dropSim ||= require('../gameplay/drops.cjs')({ send() {}, world: {}, save() {}, notice() {} });
+    const { bossIds } = require('../gameplay/drops.cjs');
+    const bands = settings.get('drop-tables').bands;
+    // A normal kill uses a non-boss monster of the band covering this level (some bands hold bosses too).
+    const normalOf = x => (x.cfgIds || []).find(id => !bossIds.has(id));
+    const band = bands.find(x => level >= x.minLevel && level <= x.maxLevel && normalOf(x));
+    const cfgId = boss ? [...bossIds][0] : (band ? normalOf(band) : 0);
+    const totals = new Map();
+    let money = 0, items = 0;
+    for (let i = 0; i < kills; i++) for (const d of dropSim.roll({ cfgId, level }, party ? { party } : null)) {
+      if (d.itemId === -1) { money += d.count; continue; }
+      items += d.count;
+      const t = totals.get(d.itemId) || { id: d.itemId, name: itemById.get(d.itemId)?.name || `#${d.itemId}`, category: d.category, times: 0, count: 0 };
+      t.times++; t.count += d.count; totals.set(d.itemId, t);
+    }
+    return { level, kills, boss, band: boss ? 'Boss' : band?.name || '(không thuộc vùng nào)', money, items,
+      rows: [...totals.values()].sort((a, b) => b.times - a.times) };
+  }
+  async function configApi(req, route, ip, json) {
+    if (req.method === 'GET' && route === 'config') return json({ ok: true, configs: settings.registry.list.map(configInfo) });
+    const m = /^config\/([a-z-]+)(?:\/(check|reset|simulate|history\/(\d+)))?$/.exec(route);
+    if (!m) return false;
+    const e = configEntry(m[1]), name = e.name, who = `admin@${ip}`;
+    if (req.method === 'GET' && !m[2]) {
+      return json({ ok: true, config: configInfo(e), value: settings.get(name), defaults: settings.defaults(name),
+        history: settings.history(name), usage: name === 'giftcodes' ? codeUsage() : undefined });
+    }
+    if (req.method === 'GET' && m[3]) return json({ ok: true, value: settings.version(name, Number(m[3])) });
+    if (req.method === 'POST' && m[2] === 'simulate') {
+      if (name !== 'drop-rules') throw new AdminError('Chỉ mô phỏng được rơi đồ.');
+      return json({ ok: true, result: simulate(await body(req)) });
+    }
+    if (req.method === 'POST' && m[2] === 'reset') {
+      try { settings.reset(name, who); } catch (error) { throw new AdminError(error.message); }
+      log(`[admin] ${ip} config-reset ${name}`);
+      return json({ ok: true, message: `Đã trả "${e.title}" về mặc định.` + (e.live ? '' : ' Cần khởi động lại server để áp dụng.'), value: settings.get(name), history: settings.history(name), config: configInfo(e) });
+    }
+    if (req.method === 'POST' && (m[2] === 'check' || !m[2])) {
+      const b = await body(req, CONFIG_LIMIT);
+      const { errors, clean } = checked(name, b.value);
+      if (m[2] === 'check') return json({ ok: errors.length === 0, errors, message: errors.length ? '' : 'Dữ liệu hợp lệ.' });
+      if (errors.length) return json({ ok: false, error: `Chưa lưu: ${errors.length} lỗi.`, errors }, 400);
+      try { settings.set(name, clean, who); } catch (error) { throw new AdminError(error.message); }
+      log(`[admin] ${ip} config-set ${name}`);
+      return json({ ok: true, message: `Đã lưu "${e.title}".` + (e.live ? ' Có hiệu lực ngay.' : ' Cần khởi động lại server để áp dụng.'),
+        value: settings.get(name), history: settings.history(name), config: configInfo(e) });
+    }
+    return false;
+  }
+
   async function api(req, res, route, ip) {
     const json = (o, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
     if (!allowRemote && !LOOPBACK.test(ip)) return json({ ok: false, error: 'Trang quản trị chỉ mở cho truy cập từ chính máy chủ (localhost).' }, 403);
@@ -267,6 +350,10 @@ module.exports = function createAdmin({
         const q = String(new URL(req.url, 'http://x').searchParams.get('q') || '').trim().toLowerCase();
         const list = roles().filter(r => !q || String(r.id) === q || r.name.toLowerCase().includes(q) || String(r.account).toLowerCase().includes(q));
         return json({ ok: true, total: list.length, roles: list.slice(0, 200).map(summary) });
+      }
+      if (route === 'config' || route.startsWith('config/')) {
+        if (await configApi(req, route, ip, json) !== false) return;
+        return json({ ok: false, error: 'Không có API này.' }, 404);
       }
       if (req.method === 'POST' && route === 'role-create') {
         const { message, role } = await create(await body(req), ip);

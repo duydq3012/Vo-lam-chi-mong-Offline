@@ -121,7 +121,9 @@ test('server logs OFFLINE misses to the miss file in batches and makes no outbou
     for (let i = 0; i < 3; i++) assert.equal((await fetch(`http://127.0.0.1:${port}${miss}`)).status, 404);
     assert.equal((await fetch(`http://127.0.0.1:${port}/cdn/res/data/sound/sound.tse`)).status, 200);
     let j = null;
-    for (let i = 0; i < 40 && !j; i++) { await sleep(100); try { j = JSON.parse(await fs.readFile(log, 'utf8')); } catch { /* not yet */ } }
+    // The batch timer may write the first miss before the other two arrive, so wait for all three.
+    const key = 'art/res/data/mc/miss-log-test.swf/0@t3.png';
+    for (let i = 0; i < 40 && !(j?.paths?.[key]?.count >= 3); i++) { await sleep(100); try { j = JSON.parse(await fs.readFile(log, 'utf8')); } catch { /* not yet */ } }
     assert.ok(j, 'miss file written by the batch timer');
     assert.deepEqual(Object.keys(j.paths), ['art/res/data/mc/miss-log-test.swf/0@t3.png']);
     assert.equal(j.paths['art/res/data/mc/miss-log-test.swf/0@t3.png'].count, 3);

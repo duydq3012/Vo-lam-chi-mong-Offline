@@ -18,7 +18,7 @@ ws.role.combat.castUntil=0;ws.role.combat.hp=0;use(1019);assert.equal(it.count,3
 ws.role.combat.hp=100;use(1019);assert.equal(it.count,2);assert.equal(moved(),1);
 });
 test('original iron sells to an actual NPC for 880000 copper each',()=>{
-const {ws,inv}=setup();ws.role.inventory.slots.push({slot:102,id:9318,count:2});inv.handle(ws,266,new Writer().i32(1030).bytes());
+const {ws,inv}=setup();ws.role.inventory.slots.push({slot:102,id:9318,count:2,bind:true});inv.handle(ws,266,new Writer().i32(1030).bytes());
 inv.handle(ws,268,new Writer().i32(1030).i32(9318).i32(2).i16(102).bytes());assert.equal(ws.role.copper,1760000);assert.ok(!ws.role.inventory.slots.some(it=>it.id===9318));
 });
 test('recovery is prorated, capped, stops on death/PK/offline and does not resurrect',()=>{

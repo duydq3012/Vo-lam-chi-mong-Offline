@@ -22,9 +22,13 @@ const COUPLE_SKILLS = [6003, 6004]; // feast plugin `game.coupleSkill.ids` = [0x
 const T = (k) => data.text?.[k] || "";
 
 // Client opcodes. C = client -> server, S = server -> client.
-const C_GIVE = 1160; // 0x488 u8 tier
-const C_GIFTS = 1161; // 0x489 u8 op
+// Writers in src/chunk-HWS5PCAR.js (and m-hong-bao-64KNKZDC.js).
+const C_HOST = 1160; // 0x488 u8 type, the three "#申请举办" (apply to host) buttons send type 1..3
+const C_GIFTS = 1161; // 0x489 u8 page of the red-packet list
 const C_INTERACT = 1162; // 0x48a i32 a, i32 b
+const C_GIVE = 1163; // 0x48b i32 feastId, i32 copper (the "#送上红包" free amount, prefilled minCopper)
+const C_DINE = 1164; // 0x48c i32 tableId (from the dine view)
+const C_CLAIM = 1165; // 0x48d empty, "#领取" the couple's red packets
 const C_LIST = 1166; // 0x48e u8 page
 const C_SKILL = 1167; // 0x48f i32 skillId
 const S_LEAD = 1175; // 0x497 u8 kind, i32 arg1, u8 type, u8 channel
@@ -32,6 +36,7 @@ const S_GIFTS = 1176; // 0x498 (reader y)
 const S_VIEW = 1177; // 0x499 (reader v)
 const S_LIST = 1178; // 0x49a (reader N)
 const S_SKILL_CD = 1179; // 0x49b i32 skillId, u32 ms
+const SIZES = { [C_HOST]: 1, [C_GIFTS]: 1, [C_INTERACT]: 8, [C_GIVE]: 8, [C_DINE]: 4, [C_CLAIM]: 0, [C_LIST]: 1, [C_SKILL]: 4 };
 
 const STATE = { SOON: 0, LIVE: 1, DONE: 2 };
 const ROWS_PER_PAGE = 8;
@@ -109,13 +114,17 @@ module.exports = function createFeast({
   // Has this player already given a red packet to this banquet? (lets them dine)
   const gaveTo = (r, banquet) => banquet.guests.has(r.id);
 
-  function give(ws, tier) {
+  // The guest types the amount; the panel prefills the banquet type's minCopper and caps the input
+  // at 900,000,000.
+  function give(ws, feastId, amount) {
     const r = ws.role, f = init(r);
-    const banquet = r.feast?.attending && banquets.get(r.feast.attending);
-    if (!banquet) return notice(ws, "Chưa chọn tiệc cưới để tặng lì xì.");
-    const copper = rules.giftCopper[tier] | 0;
-    if (!copper) return notice(ws, "Loại lì xì không hợp lệ.");
+    const banquet = banquets.get(feastId);
+    if (!banquet) return notice(ws, "Tiệc cưới không còn.");
+    const min = TYPE_BY_ID.get(banquet.type)?.minCopper | 0;
+    if (!(amount >= min) || amount <= 0 || amount > 900000000) return notice(ws, "Lì xì tối thiểu " + min + " đồng.");
+    const copper = amount;
     if ((r.copper || 0) < copper) return notice(ws, "Không đủ đồng.");
+    f.attending = banquet.id;
     r.copper -= copper;
     banquet.pool += copper;
     banquet.gifts += 1;
@@ -167,6 +176,31 @@ module.exports = function createFeast({
     dine(ws, banquet);
   }
 
+  // Dine view → "eat": the client echoes the view's tableId. Tables are per banquet type, so prefer
+  // the banquet this player is attending when its table matches.
+  function dineTable(ws, tableId) {
+    const r = ws.role;
+    const cur = r.feast?.attending && banquets.get(r.feast.attending);
+    const banquet = cur && (cur.tableId === tableId || cur.id === tableId) ? cur
+      : listRows().find((b) => b.tableId === tableId || b.id === tableId);
+    if (!banquet) return notice(ws, "Không có tiệc cưới ở gần.");
+    init(r).attending = banquet.id;
+    dine(ws, banquet);
+  }
+
+  // "#领取": pay out every red packet still unclaimed in this role's list.
+  function claim(ws) {
+    const r = ws.role, f = init(r);
+    const open = f.gifts.filter((g) => !g.claimed);
+    const sum = open.reduce((n, g) => n + (g.copper || 0), 0);
+    if (!sum) return notice(ws, "Không có lì xì để nhận.");
+    for (const g of open) g.claimed = true;
+    r.copper = (r.copper || 0) + sum;
+    save();
+    onChange(ws);
+    notice(ws, "Đã nhận " + sum + " đồng lì xì.");
+  }
+
   function skill(ws, skillId) {
     const r = ws.role, f = init(r);
     if (!COUPLE_SKILLS.includes(skillId)) return notice(ws, "Kỹ năng phu thê không hợp lệ.");
@@ -179,7 +213,7 @@ module.exports = function createFeast({
     send(ws, S_SKILL_CD, (w) => w.i32(skillId).u32(cd));
   }
 
-  // A married player holds a standing banquet (module API / admin). Returns the banquet or an error.
+  // A married player holds a standing banquet (C1160, or the module API). Returns null or an error.
   function host(ws, type) {
     const r = ws.role;
     const def = TYPE_BY_ID.get(type);
@@ -187,6 +221,9 @@ module.exports = function createFeast({
     const m = wedding?.state ? wedding.state(r) : r.wedding;
     if (!m || !m.spouse) return "Cần có phối ngẫu mới tổ chức được tiệc cưới.";
     if (allowedTiers(r) < type) return "Độ thân mật chưa đủ để tổ chức tiệc này.";
+    // LOCAL: one standing banquet per couple at a time, so a repeated press is not charged again.
+    if ([...banquets.values()].some((b) => [b.hostId, b.spouseId].includes(r.id)))
+      return "Hai bạn đang có một tiệc cưới.";
     const cost = rules.hostCopper[type] | 0;
     if ((r.copper || 0) < cost) return "Không đủ đồng để tổ chức tiệc cưới.";
     r.copper -= cost;
@@ -203,14 +240,22 @@ module.exports = function createFeast({
   }
 
   function handle(ws, id, b) {
-    if (![C_GIVE, C_GIFTS, C_INTERACT, C_LIST, C_SKILL].includes(id)) return false;
+    if (!(id in SIZES)) return false;
+    if (b.length !== SIZES[id]) throw Error("feast packet length");
     if (!ws.ready) return true;
     init(ws.role);
-    if (id === C_GIVE) { if (b.length !== 1) throw Error("feast packet length"); give(ws, b[0]); }
-    else if (id === C_GIFTS) { if (b.length !== 1) throw Error("feast packet length"); gifts(ws, 1); }
-    else if (id === C_INTERACT) { if (b.length !== 8) throw Error("feast packet length"); interact(ws, b.readInt32BE(0), b.readInt32BE(4)); }
-    else if (id === C_LIST) { if (b.length !== 1) throw Error("feast packet length"); list(ws, b[0]); }
-    else if (id === C_SKILL) { if (b.length !== 4) throw Error("feast packet length"); skill(ws, b.readInt32BE(0)); }
+    if (id === C_HOST) {
+      const err = host(ws, b[0]);
+      if (err) notice(ws, err);
+      else { notice(ws, "Đã tổ chức " + typeName(b[0]) + "."); list(ws, 1); }
+    }
+    else if (id === C_GIFTS) gifts(ws, b[0]);
+    else if (id === C_GIVE) give(ws, b.readInt32BE(0), b.readInt32BE(4));
+    else if (id === C_DINE) dineTable(ws, b.readInt32BE(0));
+    else if (id === C_CLAIM) claim(ws);
+    else if (id === C_INTERACT) interact(ws, b.readInt32BE(0), b.readInt32BE(4));
+    else if (id === C_LIST) list(ws, b[0]);
+    else if (id === C_SKILL) skill(ws, b.readInt32BE(0));
     return true;
   }
 
@@ -231,7 +276,7 @@ module.exports.TYPES = TYPES;
 module.exports.SCENE = SCENE;
 module.exports.COUPLE_SKILLS = COUPLE_SKILLS;
 module.exports.packets = {
-  C_GIVE, C_GIFTS, C_INTERACT, C_LIST, C_SKILL,
+  C_HOST, C_GIFTS, C_INTERACT, C_GIVE, C_DINE, C_CLAIM, C_LIST, C_SKILL,
   S_LEAD, S_GIFTS, S_VIEW, S_LIST, S_SKILL_CD,
-  sizes: { [C_GIVE]: 1, [C_GIFTS]: 1, [C_INTERACT]: 8, [C_LIST]: 1, [C_SKILL]: 4 },
+  sizes: SIZES,
 };

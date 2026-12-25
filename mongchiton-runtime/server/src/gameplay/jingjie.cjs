@@ -6,6 +6,7 @@
 //   S 750 config (system 3)   S 755 state   S 758 result
 // Balance lives in ../../data/jingjie.json; read its "source" field before trusting a number.
 const cfg = require("../../data/jingjie.json");
+const definitions = require("../../data/skills.json");
 
 const SYSTEM = 3;
 const C_OPEN = 740,
@@ -69,6 +70,20 @@ function tiers(r) {
     out.attOther += row.attOther;
   }
   return out;
+}
+
+// The tiers() bonus that applies to one skill, by the skill's tab (1 → môn phái, 2 → giang hồ,
+// 3/4/5 → khác, the grouping dantian.cjs also uses). Reads without init() so it never adds Cảnh
+// Giới state to a role (or a monster stand-in).
+function skillBonus(r, skillId) {
+  const j = r?.jingjie;
+  if (!j) return 0;
+  const tab = definitions.find((s) => s.id === skillId)?.tab;
+  const field =
+    tab === 1 ? "attPhai" : tab === 2 ? "attGiangHo" : [3, 4, 5].includes(tab) ? "attOther" : null;
+  if (!field) return 0;
+  const level = Math.max(0, Math.min(cfg.top, j.level | 0));
+  return cfg.levels.slice(0, level).reduce((n, row) => n + (row[field] | 0), 0);
 }
 
 // The Vị Liệt Tiên Ban special is a proc plus two multipliers, which the additive vector cannot
@@ -175,7 +190,9 @@ module.exports = function createJingjie({
     const row = cfg.levels[j.level];
     const error = consume(r, row.itemId, row.itemCount);
     if (error) return refuse(ws, ACT.Upgrade, error);
-    j.nextActionAt = now() + 500;
+    // Shorter than the client's auto-upgrade cadence (it retries 400 ms after a failed roll and stops
+    // on a Refused result), so "Tự động đột phá" keeps going.
+    j.nextActionAt = now() + 300;
     const chance = Math.min(
       10000,
       row.prob + Math.floor((j.zhufu * (10000 - row.prob)) / row.zhufuMax),
@@ -237,6 +254,7 @@ module.exports = function createJingjie({
 module.exports.init = init;
 module.exports.add = add;
 module.exports.tiers = tiers;
+module.exports.skillBonus = skillBonus;
 module.exports.special = special;
 module.exports.packets = {
   SYSTEM,

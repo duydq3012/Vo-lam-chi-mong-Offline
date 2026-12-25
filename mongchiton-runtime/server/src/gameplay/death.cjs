@@ -33,7 +33,12 @@ module.exports = ({ send, world, stats, save, transfer, landing, refresh, notice
   function stop(ws) { if (timers.has(ws)) { cancel(timers.get(ws)); timers.delete(ws); } }
   function arm(ws) {
     stop(ws);
-    const timer = schedule(() => { timers.delete(ws); if (ws.readyState === 1 && dead(ws)) stay(ws) ? revive(ws, 0, true) : revive(ws, 1); }, AUTO_TOWN_SECS * 1000);
+    // A bare timer: a throw here would be uncaught and end the whole process, so it is logged instead.
+    const timer = schedule(() => {
+      timers.delete(ws);
+      try { if (ws.readyState === 1 && dead(ws)) stay(ws) ? revive(ws, 0, true) : revive(ws, 1); }
+      catch (e) { console.error('auto revive', e?.stack || e); }
+    }, AUTO_TOWN_SECS * 1000);
     timer?.unref?.();
     timers.set(ws, timer);
   }

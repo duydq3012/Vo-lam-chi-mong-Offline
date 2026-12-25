@@ -8,7 +8,9 @@ const { MysqlStore } = require('../src/database/mysql.cjs');
   try {
     const existing=await store.load();
     if(existing.roles.length)throw Error('Import requires empty database');
-    if(process.argv.includes('--apply')){await store.write(snapshot);console.log('Imported roles:',snapshot.roles.length);}
-    else console.log('Dry run; roles:',snapshot.roles.length,'Use --apply with a backed-up state and stopped game server.');
+    const accountCount=Object.keys(snapshot.accounts||{}).length;
+    // Accounts first: their upsert can be re-run, while a second role import is refused.
+    if(process.argv.includes('--apply')){const accounts=await store.writeAccounts(snapshot.accounts);await store.write(snapshot);console.log('Imported roles:',snapshot.roles.length,'accounts:',accounts);}
+    else console.log('Dry run; roles:',snapshot.roles.length,'accounts:',accountCount,'Use --apply with a backed-up state and stopped game server.');
   } finally {await store.close();}
 })().catch(()=>{console.error('Import failed; check input, database access and empty target');process.exitCode=1;});

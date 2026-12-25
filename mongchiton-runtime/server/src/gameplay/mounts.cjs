@@ -23,10 +23,12 @@ module.exports=function({send,save,onChange,canRide=()=>true,speed,world,invento
     w.u8(m.skills.length);for(const id of m.skills)w.i32(id);
     const adds=growth.baseValues(m).map((v,i)=>v+(inventory?.mountBonuses(m)[i]||0));for(const v of adds)w.f64(v);for(const v of growth.dreamValues(m))w.f64(v);
     w.i32(m.dream).i32(m.dreamSavvy||0).i32(m.dreamSkill||0).i32(m.dreamPot||0).i32(m.dreamPills||0).u8(0).u8(1);
-  });gearPacket(ws,m);send(ws,1354,w=>w.i32(m.id).u8(m.god?2:0).i16(0).f64(m.apt[0]).f64(m.apt[1]).f64(m.apt[3]).u8(0));}
+  });gearPacket(ws,m);send(ws,2510,w=>w.i32(m.id).u8(m.god?2:0).i16(0).f64(m.apt[0]).f64(m.apt[1]).f64(m.apt[3]).u8(0));}
+  // Only breeds on the advance chain move up it; a god mount (12662) and side breeds have no next step.
+  function nextBreed(m){const a=growth.rules.advances,i=a.indexOf(m.horseId);return m.god||i<0?undefined:a[i+1];}
   function gearPacket(ws,m){if(!inventory)return;send(ws,1771,w=>{w.i32(m.id).u8(m.gear.length);for(const it of m.gear)inventory.writeItem(w,it);});}
   function fightState(ws){const s=init(ws.role),m=s.list.find(m=>m.id===s.fightId);send(ws,2090,w=>{w.i32(m?.id||0).i32(m?.horseId||0).u16(m?.grade||0).u8(m?.skills.length||0);for(const id of m?.skills||[]){const cd=Math.max(0,(m.cooldowns[id]||0)-now());w.i32(id).u32(cd).u32(cd);}});}
-  function practice(ws,m,tab){const r=growth.rules,next=r.advances[r.advances.indexOf(m.horseId)+1],item=r.materials[tab];
+  function practice(ws,m,tab){const r=growth.rules,next=nextBreed(m),item=r.materials[tab];
     if(!item||tab===7&&!next||tab===9&&![12612,12662].includes(m.horseId)){send(ws,1351,w=>w.i32(m.id).u8(tab).u8(0).str('Thú chưa đủ điều kiện nâng cấp mục này.'));return;}
     send(ws,1351,w=>{w.i32(m.id).u8(tab).u8(1);if(tab===9){w.u8(m.spirit).i32(1).i32(100).u8(r.spiritStep).i32(m.made).u8(m.spirit===100&&now()>=(m.craftAt||0)?1:0);return;}
       w.i32(item).i16(1);if(tab===7)w.i32(next).str(models[next][0]).i32(models[next][1]).u16(1).i16(m.lucky||0).i16(10);
@@ -36,7 +38,7 @@ module.exports=function({send,save,onChange,canRide=()=>true,speed,world,invento
     });}
   function growthAction(ws,m,tab,extra){const r=growth.rules;
     if(!r.materials[tab]||extra<0||extra>10||tab===9&&extra>1||tab===7&&extra>1)return 'Tham số nâng cấp không hợp lệ.';
-    const next=r.advances[r.advances.indexOf(m.horseId)+1];
+    const next=nextBreed(m);
     if(tab===7&&!next||tab===1&&m.quality>=3||tab===2&&m.savvy>=r.maxSavvy||tab>=3&&tab<=6&&m.pots[tab-3]>=m.potMax[tab-3])return 'Thuộc tính đã đạt giới hạn.';
     if(tab===9&&(![12612,12662].includes(m.horseId)||m.spirit>=100&&extra===0))return 'Chưa đủ điều kiện thông linh.';
     if(tab===9&&extra===1){if(m.spirit<100||now()<(m.craftAt||0))return 'Chưa thể chế tạo Long Đan.';const copy=structuredClone(ws.role);if(!inventory.grant(copy,r.spiritCraftItem,1))return 'Túi đã đầy hoặc chưa có định nghĩa Long Đan.';ws.role.inventory=copy.inventory;m.made++;m.craftAt=now()+r.spiritCraftMs;return;}
@@ -104,9 +106,12 @@ module.exports=function({send,save,onChange,canRide=()=>true,speed,world,invento
     const s=init(ws.role);
     if(id===2080){const m=s.list.find(m=>m.id===s.fightId);if(m)combat?.cast(ws,m,b.readInt32BE());return true;}
     if(id===352){s.rideId=0;changed(ws);return true;}
-    if(id===1345){const r=growth.rules;if(b[0]===0){send(ws,1353,w=>w.u8(0).u8(s.maxSlot).i32(r.slotItem).u16(r.slotCount));return true;}if(b[0]!==1||s.maxSlot>=r.maxSlots){notice(ws,'Chuồng đã đạt giới hạn.');return true;}const err=growth.pay(ws.role,0,[[r.slotItem,r.slotCount]]);if(err)notice(ws,err);else{s.maxSlot++;changed(ws);notice(ws,'Đã mở thêm ô thú cưỡi (miễn phí trên bản local).');send(ws,1353,w=>w.u8(1).u8(s.maxSlot).i32(r.slotItem).u16(r.slotCount));}return true;}
+    // The client opens its confirm dialog (which sends u8(1)) only for a real itemId, so a free expansion
+    // (slotItem<=0, LOCAL) has to happen on the kind-0 request itself.
+    if(id===1345){const r=growth.rules;if(b[0]===0&&r.slotItem>0){send(ws,1353,w=>w.u8(0).u8(s.maxSlot).i32(r.slotItem).u16(r.slotCount));return true;}if(b[0]>1||s.maxSlot>=r.maxSlots){notice(ws,'Chuồng đã đạt giới hạn.');return true;}const err=growth.pay(ws.role,0,[[r.slotItem,r.slotCount]]);if(err)notice(ws,err);else{s.maxSlot++;changed(ws);notice(ws,'Đã mở thêm ô thú cưỡi (miễn phí trên bản local).');send(ws,1353,w=>w.u8(1).u8(s.maxSlot).i32(r.slotItem).u16(r.slotCount));}return true;}
     let mid=b.readInt32BE(),m=s.list.find(m=>m.id===mid);
-    if(id===351&&mid===-1)m=s.list[0];
+    // The client sends -1 by itself on long walks; pick a mount that is not out fighting, and stay quiet if none is.
+    if(id===351&&mid===-1){m=s.list.find(v=>v.id!==s.fightId);if(!m)return true;}
     if(!m){notice(ws,'Không tìm thấy thú cưỡi của bạn.');return true;}
     if(id===1340){info(ws,m);return true;}
     if(id===351){
@@ -114,18 +119,20 @@ module.exports=function({send,save,onChange,canRide=()=>true,speed,world,invento
       if((ws.role.level||1)<1)return true;
       if(s.fightId===m.id){notice(ws,'Cất thú trợ chiến trước khi cưỡi.');return true;}s.rideId=m.id;changed(ws);return true;
     }
-    if(id===353){if(s.rideId===m.id||s.fightId===m.id){notice(ws,'Cất thú cưỡi trước khi thả.');return true;}s.list=s.list.filter(v=>v!==m);save();list(ws);return true;}
+    if(id===353){if(s.rideId===m.id||s.fightId===m.id){notice(ws,'Cất thú cưỡi trước khi thả.');return true;}if(m.gear?.length){notice(ws,'Tháo trang bị thú trước khi thả.');return true;}s.list=s.list.filter(v=>v!==m);save();list(ws);return true;}
     if(id===1343){if(m.god||m.horseId!==12612||m.quality<3){notice(ws,'Cần Long Lân phẩm Thần để tiến hóa Truyền Thuyết.');return true;}if(now()<(s.nextActionAt||0))return true;s.nextActionAt=now()+500;const err=growth.pay(ws.role,50000,[[1227,1]]);if(err)notice(ws,err);else{m.horseId=12662;m.god=true;changed(ws);info(ws,m);}return true;}
-    if(id===1347){const tab=b[4],i=tab-3;if(!m.god||i<0||i>3||m.apt[i]>=1000){notice(ws,'Chưa đủ điều kiện nâng tư chất Thần.');return true;}if(now()<(s.nextActionAt||0))return true;s.nextActionAt=now()+500;const err=growth.pay(ws.role,1000,[[1227,1]]);if(err)notice(ws,err);else{m.apt[i]=Math.min(1000,m.apt[i]+10);changed(ws);info(ws,m);}return true;}
+    // The client offers this on the quality and savvy tabs too; god aptitude only exists for the four stat tabs.
+    if(id===1347){const tab=b[4],i=tab-3;if(tab===1||tab===2){notice(ws,'Tư chất Thần chỉ nâng được ở các mục Công, Thủ, Thân Pháp và Sinh Lực.');return true;}if(!m.god||i<0||i>3||m.apt[i]>=1000){notice(ws,'Chưa đủ điều kiện nâng tư chất Thần.');return true;}if(now()<(s.nextActionAt||0))return true;s.nextActionAt=now()+500;const err=growth.pay(ws.role,1000,[[1227,1]]);if(err)notice(ws,err);else{m.apt[i]=Math.min(1000,m.apt[i]+10);changed(ws);info(ws,m);}return true;}
     if(id===1344){if(b[4]>1||b[4]===1&&s.rideId===m.id){notice(ws,'Cần xuống ngựa trước khi xuất chiến.');return true;}s.fightId=b[4]?m.id:0;changed(ws);return true;}
     if(id===1341){practice(ws,m,b[4]);return true;}
     if(id===1342){if(now()<(s.nextActionAt||0))return true;s.nextActionAt=now()+growth.rules.actionDelayMs;const tab=b[4],err=growthAction(ws,m,tab,b.readInt16BE(5));if(!err){changed(ws);info(ws,m);}send(ws,1352,w=>w.i32(m.id).u8(tab).u8(err?0:1).str(err||'Nâng cấp thú cưỡi thành công.'));practice(ws,m,tab);return true;}
     if(id===1760||id===1761){const err=inventory?.mountGear(ws,m,b.readInt16BE(4),id===1760);if(err)notice(ws,err);else{changed(ws);info(ws,m);}return true;}
     notice(ws,'Tính năng thú này chưa có đủ dữ liệu.');return true;
   }
-  return {init,handle,list,state,info,use(ws,item){if([1218,1224,9120].includes(item.id)){send(ws,1770,w=>w.i32(item.id));return true;}if(item.id===900020){const s=init(ws.role),m=s.list.find(m=>m.id===s.rideId)||s.list.find(m=>m.id===s.fightId)||s.list[0];if(!m){notice(ws,'Chưa có thú để cho ăn.');return true;}if(m.grade>=growth.rules.maxGrade){notice(ws,'Thú đã đạt cấp tối đa.');return true;}item.count--;growth.gain(m,100);changed(ws);info(ws,m);return true;}return false;},bonuses:bonuses,gain(ws,exp){const s=init(ws.role);const ids=new Set([s.rideId,s.fightId]);for(const m of s.list)if(ids.has(m.id))growth.gain(m,exp);if(ids.size){save();list(ws);fightState(ws);}},tick(ws){if(ws.mountCapture&&!captureValid(ws,ws.mountCapture))cancel(ws);},login(ws){spawnWild(ws.role.scene);list(ws);state(ws);fightState(ws);send(ws,363,w=>{const ids=[...new Set(wildDefinitions.map(d=>d.cfgId))];w.u16(ids.length);for(const id of ids)w.i32(id);});}};
+  return {init,handle,list,state,info,use(ws,item){if([1218,1224,9120].includes(item.id)){send(ws,1770,w=>w.i32(item.id));return true;}if(item.id===900020){const s=init(ws.role),m=s.list.find(m=>m.id===s.rideId)||s.list.find(m=>m.id===s.fightId)||s.list[0];if(!m){notice(ws,'Chưa có thú để cho ăn.');return true;}if(m.grade>=growth.rules.maxGrade){notice(ws,'Thú đã đạt cấp tối đa.');return true;}item.count--;growth.gain(m,100);changed(ws);info(ws,m);return true;}return false;},bonuses:bonuses,gain(ws,exp){const s=init(ws.role);const hit=s.list.filter(m=>m.id&&(m.id===s.rideId||m.id===s.fightId));for(const m of hit)growth.gain(m,exp);if(hit.length){save();list(ws);fightState(ws);}},tick(ws){if(ws.mountCapture&&!captureValid(ws,ws.mountCapture))cancel(ws);},login(ws){spawnWild(ws.role.scene);list(ws);state(ws);fightState(ws);send(ws,363,w=>{const ids=[...new Set(wildDefinitions.map(d=>d.cfgId))];w.u16(ids.length);for(const id of ids)w.i32(id);});}};
 };
 module.exports.init=init;module.exports.ridden=ridden;module.exports.model=model;
 
-function bonuses(r){const s=init(r),out=Array(9).fill(0),defs=require('./inventory.cjs').itemDefinitions;for(const m of s.list)if(m.id===s.rideId||m.id===s.fightId){growth.values(m).forEach((v,i)=>out[i]+=v);for(const it of m.gear){const d=defs.find(d=>d.id===it.id);if(d)for(const [i,k]of [[0,'hp'],[1,'mp'],[2,'sp'],[3,'attack'],[4,'defence'],[5,'crit'],[6,'dodge'],[7,'attackSpeed'],[8,'moveSpeed']])out[i]+=d[k]||0;}}return out;}
+// Movement speed (index 8) belongs to riding: a mount out fighting is not ridden, so it adds no speed.
+function bonuses(r){const s=init(r),out=Array(9).fill(0),defs=require('./inventory.cjs').itemDefinitions;for(const m of s.list)if(m.id===s.rideId||m.id===s.fightId){const add=(i,v)=>{if(i!==8||m.id===s.rideId)out[i]+=v;};growth.values(m).forEach((v,i)=>add(i,v));for(const it of m.gear){const d=defs.find(d=>d.id===it.id);if(d)for(const [i,k]of [[0,'hp'],[1,'mp'],[2,'sp'],[3,'attack'],[4,'defence'],[5,'crit'],[6,'dodge'],[7,'attackSpeed'],[8,'moveSpeed']])add(i,d[k]||0);}}return out;}
 module.exports.bonuses=bonuses;

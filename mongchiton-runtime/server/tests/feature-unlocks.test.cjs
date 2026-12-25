@@ -35,9 +35,9 @@ test('login reports every quest-gated feature open in S1190', () => {
   env.unlocks.login(env.ws);
   const map = readFeatures(env.last(1190).b);
   assert.deepEqual([...map.keys()].sort(), [...Unlocks.OPEN].sort());
-  for (const id of [2002, 2064, 2070, 2077, 2090, 2092]) assert.equal(map.get(id)?.open, 1, 'feature ' + id);
+  for (const id of [2002, 2064, 2070, 2077, 2090, 2092, 3005]) assert.equal(map.get(id)?.open, 1, 'feature ' + id);
   // Operator switches with no server system behind them stay closed (absent from the list).
-  for (const id of [1, 105, 107, 2099, 2221, 3004, 3005]) assert.equal(map.has(id), false, 'feature ' + id);
+  for (const id of [1, 105, 107, 2099, 2221, 3004]) assert.equal(map.has(id), false, 'feature ' + id);
 });
 
 test('levels alone grant nothing: ám khí and the first bow are quest rewards (508 / 509)', () => {
@@ -82,7 +82,7 @@ const READABLE_SITES = [
 const readable = (file) => fsSync.readFileSync(path.join(__dirname, '../../client-readable', file), 'utf8');
 
 test('the quest-gate sites are served as mirrored; only the full kungfu names are patched', () => {
-  assert.deepEqual(PATCHES.map(p => p.id), ['kf-tab-dugu', 'kf-tab-gl18', 'gl18-title', 'power-gl18', 'power-dugu', 'selfplay-row-revive', 'selfplay-reach-step', 'selfplay-catch-step', 'selfplay-catch-act', 'trochien-train-fallback', 'trochien-train-giveup', 'kf-tab-wrap']);
+  assert.deepEqual(PATCHES.map(p => p.id), ['kf-tab-dugu', 'kf-tab-gl18', 'gl18-title', 'power-gl18', 'power-dugu', 'selfplay-row-revive', 'selfplay-side-row', 'selfplay-side-kinds', 'selfplay-side-case', 'selfplay-side-pick', 'selfplay-side-done', 'selfplay-side-keep', 'selfplay-reach-step', 'selfplay-catch-step', 'selfplay-catch-act', 'trochien-train-fallback', 'trochien-train-giveup', 'kf-tab-wrap']);
   const patcher = createPatcher({ enabled: true, warn: (m) => assert.fail('no warning expected: ' + m) });
   // The quest-gate call sites survive the patching untouched.
   for (const [file, site] of READABLE_SITES) assert.equal(count(patcher.apply(file, readable(file), 'readable').text, site), 1, site);
