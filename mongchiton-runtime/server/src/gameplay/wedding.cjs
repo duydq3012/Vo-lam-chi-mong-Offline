@@ -70,11 +70,17 @@ module.exports = function ({ send, clients, roles, save, scenes = new Map(), sta
     r.inventory.slots = r.inventory.slots.filter(it => it.count > 0);
     return true;
   }
-  // A jade half may be worn (slot 15/16) rather than carried, so strip both places.
+  // A jade half may be worn (slot 15/16) rather than carried: take the worn copy if there is one,
+  // otherwise one from the bag, so a souvenir half kept in the bag survives.
   function strip(r, id) {
     if (!id || !r.inventory?.slots) return;
-    r.inventory.slots = r.inventory.slots.filter(it => !(it.id === id && it.slot < 100));
-    consume(r, id, 1);
+    const at = r.inventory.slots.findIndex(it => it.id === id && it.slot < 100);
+    if (at >= 0) r.inventory.slots.splice(at, 1); else consume(r, id, 1);
+  }
+  // Hand out a half still waiting to be reclaimed before a new one takes its place.
+  function settleReclaim(one) {
+    const s = st(one);
+    if (s.reclaim && grant(one, s.reclaim, 1)) s.reclaim = 0;
   }
 
   // Couple skills: wedding.json rows with wugongType 5 carry charLevel 30/40/50/60 while the
@@ -169,7 +175,8 @@ module.exports = function ({ send, clients, roles, save, scenes = new Map(), sta
     for (const one of [a, b].filter(Boolean)) {
       const s = st(one), half = halfOf(one, s.jade) || 0;
       strip(one, half);
-      s.reclaim = half;
+      settleReclaim(one);
+      if (half) s.reclaim = half;
       s.spouse = 0; s.spouseName = ''; s.jade = 0; s.at = 0; s.husband = ''; s.wife = '';
       s.favor = 0; s.whispers = []; s.divorceFrom = 0; s.swap = 0;
       forget(one);
@@ -282,7 +289,8 @@ module.exports = function ({ send, clients, roles, save, scenes = new Map(), sta
         for (const one of [r, other]) {
           const s = st(one), old = halfOf(one, s.jade) || 0;
           strip(one, old);
-          s.reclaim = old;
+          settleReclaim(one);
+          if (old) s.reclaim = old;
           s.jade = value; s.swap = 0;
           const half = halfOf(one, value);
           if (half) grant(one, half, 1);

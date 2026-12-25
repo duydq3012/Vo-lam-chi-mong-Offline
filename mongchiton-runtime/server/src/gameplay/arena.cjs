@@ -56,7 +56,7 @@ const openAt = t => {const d = new Date(t),m = d.getHours()*60+d.getMinutes();re
 module.exports = ({send,clients,roles,save,writeItem,snapshot=()=>{},resources=()=>{},self=()=>{},sheet=()=>{},
                    transfer=()=>false,now=()=>Date.now(),options={},bots=null,place=()=>null,world=null,
                    collision=null,stats=()=>({}),hurt=()=>false,revive=()=>{},appearance=null,
-                   isStandIn=()=>false}) => {
+                   isStandIn=()=>false,party=()=>[]}) => {
   const cfg = {...balance,...options};
   const notice = (ws,text,kind=1) => send(ws,112,w=>w.u8(kind).str(text));
   let queue = [], offer = null, match = null, stepped = 0, matched = 0;
@@ -207,8 +207,31 @@ module.exports = ({send,clients,roles,save,writeItem,snapshot=()=>{},resources=(
       if (bots?.bots && take.length && firstQueued(take) <= now()-bots.botWaitMs) botOffer(take);
       return;
     }
-    offer = {seats:take.map((ws,i)=>({ws,team:i%2?BLUE:YELLOW})),replies:new Map(),until:now()+CONFIRM_MS};
+    offer = {seats:split(take,cfg.perSide),replies:new Map(),until:now()+CONFIRM_MS};
     for (const seat of offer.seats) confirm(seat.ws,offer);
+  }
+  // The arena forces PK mode "Tổ đội", and the client will not target a party member in that mode, so a
+  // party is seated on one side whenever it fits. Without parties this alternates yellow/blue in queue
+  // order. `per` caps a side; a party too big for the room left spills onto the other side.
+  function split(list,per) {
+    const groups = [],seen = new Set();
+    for (const ws of list) {
+      if (seen.has(ws)) continue;
+      const ids = party(ws.role.id)||[];
+      const g = list.filter(p=>p===ws||(!seen.has(p)&&ids.includes(p.role.id)));
+      for (const p of g) seen.add(p);
+      groups.push(g);
+    }
+    groups.sort((a,b)=>b.length-a.length);
+    const count = {[YELLOW]:0,[BLUE]:0},out = [];
+    for (const g of groups) {
+      const t = per-count[BLUE] > per-count[YELLOW] ? BLUE : YELLOW;
+      for (const ws of g) {
+        const side = count[t] < per ? t : (t===YELLOW?BLUE:YELLOW);
+        count[side]++;out.push({ws,team:side});
+      }
+    }
+    return out;
   }
   const firstQueued = list => Math.min(...list.map(ws=>ws.arenaQueuedAt ?? now()));
 
@@ -230,11 +253,13 @@ module.exports = ({send,clients,roles,save,writeItem,snapshot=()=>{},resources=(
       party:t.party||0,head:t.head||0},hpMax:Math.max(1,Math.floor((s.hp||100)*bots.botHpScale)),
       atk:Math.max(1,s.atk||10),d:null,nextStep:0,nextAttack:0,downAt:0};
   }
-  // Humans alternate yellow/blue as usual; the blue side is topped up with bots so both are even.
+  // Humans are split as usual (a party stays together); bots top up each side so both are even.
   function botOffer(take) {
-    const per = Math.max(1,Math.ceil(take.length/2)),taken = new Set();
-    const seatList = take.map((ws,i)=>({ws,team:i%2?BLUE:YELLOW}));
-    while (seatList.length < per*2) seatList.push({ws:makeBot(take[0],taken),team:BLUE});
+    const taken = new Set();
+    const seatList = split(take,take.length);
+    const count = t => seatList.filter(s=>s.team===t).length;
+    const per = Math.max(1,count(YELLOW),count(BLUE));
+    for (const t of [YELLOW,BLUE]) while (count(t) < per) seatList.push({ws:makeBot(take[0],taken),team:t});
     offer = {seats:seatList,replies:new Map(seatList.filter(s=>s.ws.bot).map(s=>[s.ws,AGREED])),until:now()+CONFIRM_MS,bots:true};
     // A ready check with nobody else to wait for passes on its own.
     if (take.length === 1) {offer.replies.set(take[0],AGREED);start();return;}
@@ -372,12 +397,19 @@ module.exports = ({send,clients,roles,save,writeItem,snapshot=()=>{},resources=(
   }
   function goHome(ws) {
     const back = match?.home.get(ws);
-    if (online(ws)) {
-      if (!alive(ws)) revive(ws);
-      if (back && back.scene !== ws.role.scene) transfer(ws,back.scene);
-      team(ws,0);
-      if (match?.pk.has(ws)) {ws.role.pkMode = match.pk.get(ws);match.pk.delete(ws);send(ws,0x32a,w=>w.u8(ws.role.pkMode).u8(0));}
+    // A disconnect (app.cjs drops the socket before logout) or a shutdown: no packets to send, but the
+    // saved character must still leave the portal-less arena floor and get its own PK mode back.
+    if (!online(ws)) {
+      if (back) Object.assign(ws.role,{scene:back.scene,x:back.x,y:back.y});
+      if (match?.pk.has(ws)) {ws.role.pkMode = match.pk.get(ws);match.pk.delete(ws);}
+      if (!alive(ws)) ws.role.combat.hp = 1;
+      save();
+      return;
     }
+    if (!alive(ws)) revive(ws);
+    if (back && back.scene !== ws.role.scene) transfer(ws,back.scene);
+    team(ws,0);
+    if (match?.pk.has(ws)) {ws.role.pkMode = match.pk.get(ws);match.pk.delete(ws);send(ws,0x32a,w=>w.u8(ws.role.pkMode).u8(0));}
   }
   function finish() {
     const m = match;
@@ -547,6 +579,10 @@ module.exports = ({send,clients,roles,save,writeItem,snapshot=()=>{},resources=(
     bots: () => match ? seats(match).filter(s=>s.bot) : [],
     state: st,
     inArena: ws => !!match?.live && match.team.has(ws),
+    // For the PvP rule: true when both fight in the live match on opposite sides, false on the same
+    // side, null when the pair is not an arena pairing at all.
+    foe: (ws,peer) => !match?.live || !match.team.has(ws) || !match.team.has(peer) ? null
+      : match.team.get(ws) !== match.team.get(peer),
     pkLocked: ws => !!match?.pk?.has(ws),
     opcodes: {C,S,SIZES},
   };

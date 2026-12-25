@@ -1,4 +1,6 @@
 const distance = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+// A quest spawn (quest-spawns.cjs) is shown to its owner only, so nobody else may hit it.
+const mayHit = (caster, d) => !d.questOwner || d.questOwner.role === caster;
 // Offensive area skills (mode 0/scope 2) are centered on the caster in this client.
 function selectTargets(caster, primary, def, actors) {
   const area = def.mode === 0 && def.scope === 2 && def.maxTargets > 1;
@@ -9,6 +11,7 @@ function selectTargets(caster, primary, def, actors) {
       (d) =>
         d.hp > 0 &&
         !d.respawning &&
+        mayHit(caster, d) &&
         d.entity?.scene === caster.scene &&
         distance(caster, d) <= def.range,
     )
@@ -21,4 +24,4 @@ function selectTargets(caster, primary, def, actors) {
     )
     .slice(0, limit);
 }
-module.exports = { selectTargets };
+module.exports = { selectTargets, mayHit };

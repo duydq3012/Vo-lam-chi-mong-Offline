@@ -1,5 +1,6 @@
 // Evidence: main.js jump plugin. C819; S820 flight, 821 flags/PP, 822 PP, 823 refusal.
 const {level}=require('../combat/skill-stats.cjs');
+const WALK_REACH=122;
 function duration(distancePixels,speed,second){const jf=(450*320*350-450*450*320)/350;const velocity=Math.max(450+jf/(speed-jf/450),1)*(second?1.5:1);return Math.round(Math.max(500,distancePixels/velocity*1000));}
 class Jump {
   constructor({send,world,collision,stats,effects,save,now=Date.now,schedule=setTimeout,cancel=clearTimeout,speed=()=>150}){Object.assign(this,{send,world,collision,stats,effects,save,now,schedule,cancel,speed});this.flights=new Map();this.groundCommands=new Map();}
@@ -16,7 +17,8 @@ class Jump {
   regen(ws){if(!ws.ready||!ws.role?.combat)return;const before=ws.role.combat.pp,now=this.pp(ws);if(now!==before)this.send(ws,822,w=>w.i32(now).i32(this.stats(ws.role).pp));}
   allowed(ws){return ws.ready&&!!this.collision?.maps?.has(ws.role.scene)&&this.effects.permits(ws.entity,'jump')&&(ws.role.combat.hp??this.stats(ws.role).hp)>0;}
   state(ws){this.send(ws,821,w=>w.u8((this.allowed(ws)?1:0)|(level(ws.role,58007)?2:0)).i32(this.pp(ws)).i32(this.stats(ws.role).pp));this.send(ws,2760,w=>require("./jump-appearance.cjs").writeState(w,ws.role,this.now()));}
-  refuse(ws,reason){this.send(ws,823,w=>w.u8(reason));this.send(ws,107,w=>w.u32(ws.role.id).i16(ws.role.x).i16(ws.role.y).u8(0));}
+  // The client takes 20 PP off as it sends the jump (main.js), so a refusal also restores the server's PP.
+  refuse(ws,reason){this.send(ws,823,w=>w.u8(reason));if(ws.role.combat)this.send(ws,822,w=>w.i32(this.pp(ws)).i32(this.stats(ws.role).pp));this.send(ws,107,w=>w.u32(ws.role.id).i16(ws.role.x).i16(ws.role.y).u8(0));}
   settle(ws){const f=this.flights.get(ws);if(f&&f.end<=this.now())this.land(ws,f);}
   flying(ws){this.settle(ws);return this.flights.has(ws);}
   land(ws,f){if(this.flights.get(ws)!==f)return;this.cancel(f.timer);this.flights.delete(ws);if(!ws.ready||!ws.entity||ws.role.scene!==f.scene){this.groundCommands.delete(ws);return;}ws.role.x=f.x;ws.role.y=f.y;this.world.move(ws.entity,f.x,f.y);this.save();
@@ -42,14 +44,23 @@ class Jump {
     const px=old?old.sx+(old.x-old.sx)*progress:r.x,py=old?old.sy+(old.y-old.sy)*progress:r.y;
     // Second jumps start at the client's current airborne tile, not the first
     // jump's origin. Allow two tiles for network latency and tile rounding.
-    const validStart=old?Math.max(Math.abs(sx-px),Math.abs(sy-py))<=2:sx===r.x&&sy===r.y;
+    // A ground jump starts at the tile the client shows. Walk moves the server to the END of a route as
+    // soon as it arrives (up to 120 tiles ahead of the animation) and the client sends no Stop before
+    // jumping, so any open tile within one route chunk of the server position is accepted, and the
+    // server moves there first. LOCAL tolerance: 120 route tiles + 2 for key-walk buffering.
+    const grid=this.collision.maps.get(r.scene);
+    const groundStart=!old&&(sx===r.x&&sy===r.y||(Math.max(Math.abs(sx-r.x),Math.abs(sy-r.y))<=WALK_REACH&&!grid.solid(sx,sy)));
+    const validStart=old?Math.max(Math.abs(sx-px),Math.abs(sy-py))<=2:groundStart;
     if((kind!==1&&kind!==2)||b[9]!==0||!validStart||(!old&&second)||(old&&(!second||old.second||!level(r,58007)))){this.refuse(ws,1);return;}
-    const grid=this.collision.maps.get(r.scene),distance=Math.hypot(x-sx,y-sy);
-    if((distance<Math.SQRT2 && (distance!==0||second))||distance>(second?18:20)||grid.solid(x,y)){this.refuse(ws,2);return;}
+    if(!old&&(sx!==r.x||sy!==r.y)){r.x=sx;r.y=sy;this.world.move(ws.entity,sx,sy);}
+    // The client clamps the landing to 500 px (450 for the second jump) and then truncates the pixel to a
+    // tile (main.js `e_`); toward the north or west that adds up to one tile per axis, so allow sqrt(2).
+    const distance=Math.hypot(x-sx,y-sy);
+    if((distance<Math.SQRT2 && (distance!==0||second))||distance>(second?18:20)+Math.SQRT2||grid.solid(x,y)){this.refuse(ws,2);return;}
     if(this.pp(ws)<20){this.refuse(ws,3);return;}
     if(old)this.cancel(old.timer);
     this.groundCommands.delete(ws);
-    const ms=duration(Math.hypot(x-px,y-py)*25,this.speed(ws),second),f={sx,sy,x,y,scene:r.scene,second,start:this.now(),duration:ms,end:this.now()+ms};
+    const ms=duration((old?Math.hypot(x-px,y-py):distance)*25,this.speed(ws),second),f={sx,sy,x,y,scene:r.scene,second,start:this.now(),duration:ms,end:this.now()+ms};
     r.combat.pp-=20;this.flights.set(ws,f);f.timer=this.schedule(()=>this.land(ws,f),ms);f.timer?.unref?.();
     for(const peer of this.world.observers(ws.entity))this.flightPacket(peer,r.id,f);
     this.send(ws,822,w=>w.i32(this.pp(ws)).i32(this.stats(r).pp));this.save();

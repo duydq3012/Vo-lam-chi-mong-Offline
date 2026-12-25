@@ -3,7 +3,7 @@
 //   • Tẩy luyện  (reroll opts, op 3,  C703 + Agree C708)
 //   • Khảm ngọc  (gem inlay/remove, C710/C711) → the instance `gems` array
 //   • Thiên sinh (innate,      op 15, C704)  → the instance `innate` byte
-//   • Thăng cấp  (ascend,      op 17, C717)  → the instance `ascend` byte
+//   • Thăng cấp  (ascend,      op 17, C716 info → S727, C717 → S728, C1362 preview → S1371)  → the instance `ascend` byte
 //
 // All of these share the equip packet family that chunk-XO7GRDPU.js defines and that the Đồ Đằng
 // engrave (tuteng.cjs, op 14) already uses. The mirror panels that send them are m-cuong-hoa
@@ -22,12 +22,22 @@ const C_STRENGTHEN = 701; // i16 slot · i32 material · u8 extra(lucky count)
 const C_REROLL = 703;     // i16 slot · i32 material · u8 extra
 const C_INNATE = 704;     // i16 slot · i32 itemId (main.js innate(): 6 B, no extra byte)
 const C_AGREE = 708;      // u8 op · i16 slot · u8 yes
+const C_GEM_MERGE = 709;  // i16 slot · i32 gem item id · u8 all (gemMerge(): 7 B)
 const C_GEM_INLAY = 710;  // i16 slot · i32 equipId · i16 gem bag slot · i32 gem item id (gemInlay(): 12 B)
 const C_GEM_REMOVE = 711; // i16 slot · i32 equipId · u8 socket
+const C_GEM_ADVANCE = 712; // i16 slot (gemAdvance(): 2 B)
+const C_SYNTH = 713;      // i16 slot · i32 itemId · u8 star charm · u8 soul charm (synth(): 8 B)
+const C_ASCEND_INFO = 716; // i32 itemId · i16 slot (main.js ascendInfo(): 6 B)
 const C_ASCEND = 717;     // i32 itemId · i16 slot · i32 material (main.js ascend(): 10 B, slot second)
-const S_INFO = 720;       // u8 op · i16 slot · i32 itemId · i32 rate · i32 cost · i32 material · i32 count · i32 reward · i32 extra
+const C_ASCEND_TIP = 1362; // i16 slot · u8 kind (main.js ascendTip(): 3 B, kind is always 1)
+const S_ASCEND_TIP = 1371; // i16 slot · u8 kind · item record (the next-level preview of the ascend panel)
+const ASCEND_TIP_KIND = 1; // chunk-XO7GRDPU `z`; the panel ignores a reply carrying any other kind
+const S_INFO = 720;       // u8 op · i16 slot · i32 itemId · i32 rate(%) · i32 cost · i32 material · i32 count · i32 reward · i32 extra
 const S_RESULT = 722;     // u8 op · u8 ok · i16 slot
 const S_CONFIRM = 723;    // u8 op · i16 slot · old · fresh (each: u8 n · n×(u8 type, i32 val, i32 max))
+const S_GEM_MERGE = 724;  // u8 ok · i32 reward · i16 made · i32 itemId · i16 back · i16 remain · i16 slot
+const S_ASCEND_INFO = 727;   // i32 itemId · i16 slot · u8 percent · i32 reward · i32 count (the panel opens on it)
+const S_ASCEND_RESULT = 728; // i32 itemId · i16 slot · u8 status (2 closes the panel, else it re-asks C716)
 
 // op numbers (chunk-XO7GRDPU `r`).
 const OP_STRENGTHEN = cfg.strengthen.op;   // 1
@@ -35,18 +45,55 @@ const OP_REROLL = cfg.reroll.op;           // 3
 const OP_INNATE = cfg.innate.op;           // 15
 const OP_ASCEND = cfg.ascend.op;           // 17
 const OP_GEM_INLAY = 11;                   // chunk-XO7GRDPU r.GemInlay
+const OP_SYNTH = 5;                        // r.Synth
+const OP_GEM_MERGE = 8;                    // r.GemMerge
+const OP_GEM_MERGE_ALL = 16;               // r.GemMergeAll (the "all of this gem in the bag" box)
+const OP_GEM_ADVANCE = 18;                 // r.GemAdvance
 
 // Body sizes from the client writers (main.js store: start() i16,i32,u8 = 7; innate() i16,i32 = 6;
-// gemInlay() i16,i32,i16,i32 = 12; gemRemove() i16,i32,u8 = 7; ascend() i32,i16,i32 = 10), checked in
-// both the readable and the obfuscated build 7c1bebf98598 main.js.
+// gemInlay() i16,i32,i16,i32 = 12; gemRemove() i16,i32,u8 = 7; ascendInfo() i32,i16 = 6;
+// ascend() i32,i16,i32 = 10), checked in both the readable and the obfuscated build 7c1bebf98598 main.js.
 const SIZES = {
   [C_STRENGTHEN]: 7, [C_REROLL]: 7, [C_INNATE]: 6,
-  [C_GEM_INLAY]: 12, [C_GEM_REMOVE]: 7, [C_ASCEND]: 10,
+  [C_GEM_INLAY]: 12, [C_GEM_REMOVE]: 7, [C_ASCEND_INFO]: 6, [C_ASCEND]: 10,
+  [C_GEM_MERGE]: 7, [C_GEM_ADVANCE]: 2, [C_SYNTH]: 8, [C_ASCEND_TIP]: 3,
   // C_INFO (700) and C_AGREE (708) are already registered by the Đồ Đằng block in codec.cjs.
 };
 
-// opt / gem attribute type (1-7) -> the stat key this server adds in combat.
-const TYPE_STAT = { 1: "atk", 2: "def", 3: "crit", 4: "dodge", 5: "hp", 6: "mp", 7: "pp" };
+// opt / gem attribute type -> the stat key this server adds in combat. Numbered like the client's
+// tooltip table (chunk-JDZN5XQZ rt: attack 1, defence 2, crit 3, dodge 4, hp 7, mp 8, sp 9), which
+// draws an opt line only when its type is in that table.
+const TYPE_STAT = { 1: "atk", 2: "def", 3: "crit", 4: "dodge", 7: "hp", 8: "mp", 9: "pp" };
+// Saves made before the numbering above stored hp as 5 and mp as 6. Neither is a client opt type, so
+// they can be renamed in place without guessing. The old 7 (pp) cannot be told apart from a captured
+// preset hp line (also 7), so it is left as is and now counts as hp, which is what the client shows.
+const LEGACY_TYPE = { 5: 7, 6: 8 };
+function normalizeAttrTypes(it) {
+  for (const o of it?.opts || []) if (LEGACY_TYPE[o?.type]) o.type = LEGACY_TYPE[o.type];
+  // A gem's type always follows the catalog entry of its id.
+  for (const g of it?.gems || []) { const info = gemInfo(g?.id); if (info && g.type !== info.type) g.type = info.type; }
+}
+
+// Gem ids are 6000 + tier x 100 + kind (6101-6106 tier 1 ... 6701-6706 tier 7, the item catalog names
+// them "loại 1".."loại 7"). The data file only lists tier 1, so a higher tier takes the tier-1 entry of
+// its kind with the value scaled by the tier. LOCAL: the original gem values were not captured.
+const GEM_MAX_TIER = 7;
+const gemTier = (id) => Math.floor((id - 6000) / 100);
+const gemId = (tier, kind) => 6000 + tier * 100 + kind;
+function gemInfo(id) {
+  if (cfg.gems.catalog[id]) return cfg.gems.catalog[id];
+  if (!Number.isInteger(id)) return null;
+  const tier = gemTier(id), base = cfg.gems.catalog[gemId(1, id % 100)];
+  if (!base || tier < 2 || tier > GEM_MAX_TIER || !defsById.has(id)) return null;
+  return { type: base.type, val: base.val * tier, name: defsById.get(id).name };
+}
+// Hợp thành (C709) joins GEM_MERGE_COUNT gems of tiers 1-5 into one of the next tier; Tiến giai (C712)
+// turns a tier-6 gem into tier 7 with Ngọc Tỉ Thuần (the client's Jade material, 9119). The client says
+// "3 gems" and "tier 6"; the jade count, the 100% rate and the free Chân khí cost are LOCAL.
+const GEM_MERGE_COUNT = 3;
+const GEM_MERGE_TOP = 5;
+const GEM_JADE = 9119;
+const GEM_JADE_COUNT = 1;
 
 const clampInt = (n, lo, hi) => Math.max(lo, Math.min(hi, Math.floor(Number(n) || 0)));
 const cum = (arr, n) => { let s = 0; for (let i = 0; i < n && i < arr.length; i++) s += arr[i] || 0; return s; };
@@ -112,6 +159,7 @@ function bonuses(role) {
   const out = { atk: 0, def: 0, hp: 0, crit: 0, dodge: 0, mp: 0, pp: 0 };
   const add = (type, val) => { const k = TYPE_STAT[type]; if (k) out[k] += Math.max(0, val || 0); };
   for (const it of role?.inventory?.slots || []) {
+    normalizeAttrTypes(it); // idempotent; renames pre-numbering saves the first time stats are read
     if (it.slot >= 100) continue; // worn gear only
     const d = defsById.get(it.id);
     if (!d || d.kind !== 2) continue;
@@ -151,8 +199,8 @@ function setOpts(it, lines) {
   if (lines.length > 8) return "Tối đa 8 dòng thuộc tính.";
   const out = [];
   for (const l of lines) {
-    const type = clampInt(l?.type, 1, 7);
-    if (!TYPE_STAT[type]) return "Loại thuộc tính không hợp lệ (1-7).";
+    const type = clampInt(l?.type, 1, 9);
+    if (!TYPE_STAT[type]) return "Loại thuộc tính không hợp lệ (1-4, 7-9).";
     out.push({ type, val: clampInt(l?.val, 0, 1_000_000) });
   }
   if (out.length) it.opts = out; else delete it.opts;
@@ -165,7 +213,7 @@ function setGems(it, gems) {
   const out = [];
   for (const g of gems) {
     const id = clampInt(g?.id ?? g, 1, 2 ** 31 - 1);
-    const info = cfg.gems.catalog[id];
+    const info = gemInfo(id);
     if (!info) return `Không phải đá quý khảm được (ví dụ 6101-6106).`;
     out.push({ id, type: info.type, val: info.val });
   }
@@ -190,8 +238,8 @@ module.exports = function createEquipUpgrade({
   const result = (ws, op, ok, slot) => send(ws, S_RESULT, (w) => w.u8(op).u8(ok ? 1 : 0).i16(slot));
 
   // ---- S720 Info: what the panel shows for the loaded item -------------------------------------
+  // `rate` here is per ten-thousand (the unit the data file and the roll use); sendInfo converts it.
   function infoFor(it, op) {
-    const d = it && defsById.get(it.id);
     if (op === OP_STRENGTHEN) {
       const s = cfg.strengthen, lv = Math.min(starLevel(it), s.maxLevel);
       const max = lv >= s.maxLevel;
@@ -206,18 +254,54 @@ module.exports = function createEquipUpgrade({
     }
     if (op === OP_ASCEND) {
       const a = cfg.ascend, lv = Math.min(it?.ascend || 0, a.maxLevel), max = lv >= a.maxLevel;
-      return { rate: max ? 0 : a.rate[lv], cost: max ? 0 : a.copper[lv], material: a.material, count: max ? 0 : a.materialCount[lv], extra: lv };
+      return { rate: max ? 0 : a.rate[lv], cost: max ? 0 : a.copper[lv], material: ascendMaterial(lv).id, count: max ? 0 : a.materialCount[lv], extra: lv };
     }
     if (op === OP_GEM_INLAY) {
       return { rate: 10000, cost: 0, material: 0, count: 0, extra: (it?.gems || []).length };
     }
-    void d; return null;
+    return null;
   }
   function sendInfo(ws, slot, op) {
     const it = itemAt(ws.role, slot), info = infoFor(it, op);
     if (!info) return;
+    // The client reads rate as a percent: it shows min(rate + crystals x 3, 100) + "%" (main.js 37867).
     send(ws, S_INFO, (w) => w.u8(op).i16(slot).i32(it && wearable(it) ? it.id : 0)
-      .i32(info.rate).i32(info.cost).i32(info.material).i32(info.count).i32(0).i32(info.extra));
+      .i32(Math.floor(info.rate / 100)).i32(info.cost).i32(info.material).i32(info.count).i32(0).i32(info.extra));
+  }
+
+  // ---- Thăng cấp panel: C716 -> S727, C717 -> S728 ----------------------------------------------
+  const ascendPercent = (lv) => Math.floor((Math.min(lv, cfg.ascend.maxLevel) * 100) / cfg.ascend.maxLevel);
+  // Below divinePercent the panel only lets the player pick the ancient iron, at or above it only the
+  // divine one (main.js ascend panel: a picked iron that does not fit the percent is cleared).
+  function ascendMaterial(lv) {
+    const a = cfg.ascend;
+    return ascendPercent(lv) >= a.divinePercent ? { id: a.divineIron, name: a.divineName } : { id: a.ancientIron, name: a.ancientName };
+  }
+  function ascendInfo(ws, itemId, slot) {
+    const it = itemAt(ws.role, slot);
+    if (!it || it.id !== itemId || !wearable(it)) { notice(ws, "Hãy chọn trang bị nhân vật để thăng cấp."); return; }
+    const a = cfg.ascend, lv = Math.min(it.ascend || 0, a.maxLevel);
+    // reward = the same item: this server raises its `ascend` byte (LOCAL, see the data file).
+    send(ws, S_ASCEND_INFO, (w) => w.i32(it.id).i16(slot).u8(ascendPercent(lv)).i32(it.id).i32(lv >= a.maxLevel ? 0 : a.materialCount[lv]));
+  }
+  // The panel asks this right after S727 and draws the reward cell from the record: a copy of the item one
+  // ascend level up, the stored item untouched. An empty or unfit slot gets no reply, which leaves the
+  // client's plain reward icon in place (the record has no empty form).
+  function ascendTip(ws, slot, kind) {
+    const it = itemAt(ws.role, slot);
+    if (kind !== ASCEND_TIP_KIND || !it || !wearable(it)) return;
+    const next = { ...it, ascend: Math.min((it.ascend || 0) + 1, cfg.ascend.maxLevel) };
+    send(ws, S_ASCEND_TIP, (w) => { w.i16(slot).u8(kind); inventory.writeItem(w, next); });
+  }
+  const ascendResult = (ws, itemId, slot, status) => send(ws, S_ASCEND_RESULT, (w) => w.i32(itemId).i16(slot).u8(status));
+  function ascend(ws, itemId, slot, material) {
+    const it = itemAt(ws.role, slot);
+    if (!it || it.id !== itemId || !wearable(it)) { notice(ws, "Hãy chọn trang bị nhân vật để thăng cấp."); ascendResult(ws, itemId, slot, 0); return; }
+    const lv = it.ascend || 0;
+    if (lv >= cfg.ascend.maxLevel) { notice(ws, "Trang bị đã đạt cấp tối đa."); ascendResult(ws, itemId, slot, 2); return; }
+    const mat = ascendMaterial(lv);
+    if (material !== mat.id) { notice(ws, `Giai đoạn này cần dùng ${mat.name}.`); ascendResult(ws, itemId, slot, 0); return; }
+    if (!levelled(ws, slot, OP_ASCEND, { ...cfg.ascend, material: mat.id, materialName: mat.name }, 0)) ascendResult(ws, itemId, slot, 0);
   }
 
   // ---- A levelled upgrade (strengthen / innate / ascend) --------------------------------------
@@ -245,14 +329,19 @@ module.exports = function createEquipUpgrade({
       else it.ascend = cur + 1;
       notice(ws, upgradeName(op) + " thành công: " + (cur + 1) + ".");
     } else if (op === OP_STRENGTHEN && cur >= cfg.strengthen.safeLevel) {
-      // High-level failure: a Hồn Phù holds the level, otherwise it drops one.
-      if (bagCount(r, cfg.strengthen.protectItem) > 0) { spend(r, cfg.strengthen.protectItem, 1); notice(ws, `${upgradeName(op)} thất bại; ${cfg.strengthen.protectName} giữ nguyên cấp ${cur}.`); }
-      else { setStarLevel(it, cur - 1); notice(ws, `${upgradeName(op)} thất bại, tụt xuống cấp ${cur - 1}.`); }
+      // High-level failure drops one level. The strengthen tab has no Hồn Phù option (only the engrave
+      // tab offers it, as an opt-in), so no charm is spent here behind the player's back.
+      setStarLevel(it, cur - 1); notice(ws, `${upgradeName(op)} thất bại, tụt xuống cấp ${cur - 1}.`);
     } else {
       notice(ws, upgradeName(op) + " thất bại, giữ nguyên cấp.");
     }
     save();
     refresh(ws);
+    if (op === OP_ASCEND) {
+      // S728: 2 closes the panel (top level reached), anything else makes it re-ask C716 and redraw.
+      ascendResult(ws, it.id, slot, ok ? (cur + 1 >= spec.maxLevel ? 2 : 1) : 0);
+      return true;
+    }
     result(ws, op, ok, slot);
     sendInfo(ws, slot, op);
     return true;
@@ -312,7 +401,7 @@ module.exports = function createEquipUpgrade({
   function gemInlay(ws, slot, gemId, gemSlot) {
     const r = ws.role, it = itemAt(r, slot);
     if (!it || !wearable(it)) { notice(ws, "Hãy bỏ trang bị vào ô."); result(ws, OP_GEM_INLAY, 0, slot); return; }
-    const info = cfg.gems.catalog[gemId];
+    const info = gemInfo(gemId);
     if (!info) { notice(ws, "Vật phẩm này không phải đá quý khảm được."); result(ws, OP_GEM_INLAY, 0, slot); return; }
     it.gems ||= [];
     if (it.gems.length >= cfg.gems.maxSockets) { notice(ws, `Trang bị đã khảm đủ ${cfg.gems.maxSockets} ô.`); result(ws, OP_GEM_INLAY, 0, slot); return; }
@@ -328,20 +417,83 @@ module.exports = function createEquipUpgrade({
   function gemRemove(ws, slot, socket) {
     const r = ws.role, it = itemAt(r, slot);
     if (!it || !wearable(it) || !Array.isArray(it.gems) || socket < 0 || socket >= it.gems.length) { result(ws, OP_GEM_INLAY, 0, slot); return; }
-    const [gem] = it.gems.splice(socket, 1);
+    // Removal returns the gem to the bag (LOCAL; the panel text says it costs nothing). The bag must
+    // take it first; a full bag leaves the gem in its socket.
+    if (!inventory?.grant?.(r, it.gems[socket].id, 1)) { notice(ws, "Túi đã đầy, không thể tháo đá quý."); result(ws, OP_GEM_INLAY, 0, slot); return; }
+    it.gems.splice(socket, 1);
     if (!it.gems.length) delete it.gems;
-    // Removal returns the gem to the bag (LOCAL; the panel text says it costs nothing).
-    inventory?.grant?.(r, gem.id, 1);
     save();
     refresh(ws);
     result(ws, OP_GEM_INLAY, 1, slot);
     notice(ws, "Đã tháo đá quý về túi.");
   }
 
+  // ---- Hợp thành / Tiến giai đá quý (C709 merge -> S724, C712 advance -> S722) ----------------
+  // The gem a panel may take next: merge goes up one tier from 1-5, advance only from 6 to 7.
+  function gemNext(op, id) {
+    if (!gemInfo(id)) return 0;
+    const tier = gemTier(id), next = gemId(tier + 1, id % 100);
+    const fits = op === OP_GEM_ADVANCE ? tier === GEM_MERGE_TOP + 1 : tier <= GEM_MERGE_TOP;
+    return fits && gemInfo(next) ? next : 0;
+  }
+  function gemPanelInfo(ws, op, slot) {
+    const it = itemAt(ws.role, slot), gem = it && it.slot >= 100 ? it.id : 0, reward = gem ? gemNext(op, gem) : 0;
+    const advance = op === OP_GEM_ADVANCE;
+    if (gem && !reward && !advance) notice(ws, "Đá quý này không thể hợp thành thêm.");
+    send(ws, S_INFO, (w) => w.u8(op).i16(slot).i32(gem).i32(reward ? 100 : 0).i32(0)
+      .i32(advance ? GEM_JADE : 0).i32(advance ? GEM_JADE_COUNT : GEM_MERGE_COUNT).i32(reward).i32(0));
+  }
+  // Takes `n` from the given stack only (the merge panel's single-stack mode).
+  function spendStack(r, it, n) {
+    it.count -= n;
+    r.inventory.slots = bag(r).filter((x) => x.count > 0);
+  }
+  function gemMerge(ws, slot, itemId, all) {
+    const r = ws.role, it = itemAt(r, slot);
+    const reply = (ok, reward, made, remain, at) =>
+      send(ws, S_GEM_MERGE, (w) => w.u8(ok ? 1 : 0).i32(reward).i16(made).i32(itemId).i16(0).i16(remain).i16(at));
+    const fail = (text) => { notice(ws, text); reply(false, 0, 0, 0, slot); };
+    if (!it || it.slot < 100 || it.id !== itemId || !gemInfo(itemId)) return fail("Hãy đặt đá quý vào ô.");
+    const next = gemNext(OP_GEM_MERGE, itemId);
+    if (!next) return fail("Đá quý này không thể hợp thành thêm.");
+    const made = Math.floor((all ? bagCount(r, itemId) : it.count) / GEM_MERGE_COUNT), used = made * GEM_MERGE_COUNT;
+    if (made < 1) return fail(`Cần ${GEM_MERGE_COUNT} viên đá quý cùng loại.`);
+    if (all) spend(r, itemId, used); else spendStack(r, it, used);
+    if (!inventory?.grant?.(r, next, made)) {
+      inventory?.grant?.(r, itemId, used); // the stones just taken always fit back where they came from
+      return fail("Túi đã đầy, không thể hợp thành.");
+    }
+    const left = bag(r).find((x) => x.slot >= 100 && x.id === itemId) || bag(r).find((x) => x.slot >= 100 && x.id === next);
+    save();
+    refresh(ws);
+    reply(true, next, made, bagCount(r, itemId), left ? left.slot : 0);
+    notice(ws, `Hợp thành thành công ${made} ${gemInfo(next).name}.`);
+  }
+  function gemAdvance(ws, slot) {
+    const r = ws.role, it = itemAt(r, slot);
+    const fail = (text) => { notice(ws, text); result(ws, OP_GEM_ADVANCE, false, slot); };
+    const next = it && it.slot >= 100 ? gemNext(OP_GEM_ADVANCE, it.id) : 0;
+    if (!next) return fail("Hãy đặt đá quý loại 6 vào ô.");
+    if (bagCount(r, GEM_JADE) < GEM_JADE_COUNT) return fail(`Không đủ ${defsById.get(GEM_JADE)?.name || "Ngọc Tỉ Thuần"} (cần ${GEM_JADE_COUNT}).`);
+    const from = it.id;
+    spendStack(r, it, 1);
+    if (!inventory?.grant?.(r, next, 1)) { inventory?.grant?.(r, from, 1); return fail("Túi đã đầy, không thể tiến giai."); }
+    spend(r, GEM_JADE, GEM_JADE_COUNT);
+    save();
+    refresh(ws);
+    result(ws, OP_GEM_ADVANCE, true, slot);
+    notice(ws, `Tiến giai thành công: ${gemInfo(next).name}.`);
+  }
+  // Hợp thành trang bị has no captured upgrade table, so the panel is answered with a refusal instead
+  // of being left busy.
+  const SYNTH_CLOSED = "Máy chủ chưa mở chức năng hợp thành trang bị.";
+
   function handle(ws, id, b) {
     if (id === C_INFO) {
       if (b.length !== 7) throw Error("equip info length");
       const op = b[0];
+      if ([OP_GEM_MERGE, OP_GEM_MERGE_ALL, OP_GEM_ADVANCE].includes(op)) { if (ws.ready) gemPanelInfo(ws, op, b.readInt16BE(1)); return true; }
+      if (op === OP_SYNTH) { if (ws.ready) notice(ws, SYNTH_CLOSED); return true; }
       if (![OP_STRENGTHEN, OP_REROLL, OP_INNATE, OP_ASCEND, OP_GEM_INLAY].includes(op)) return false;
       if (ws.ready) sendInfo(ws, b.readInt16BE(1), op);
       return true;
@@ -352,10 +504,15 @@ module.exports = function createEquipUpgrade({
       if (ws.ready) agree(ws, b.readInt16BE(1), b[3] !== 0);
       return true;
     }
-    if (![C_STRENGTHEN, C_REROLL, C_INNATE, C_ASCEND, C_GEM_INLAY, C_GEM_REMOVE].includes(id)) return false;
+    if (![C_STRENGTHEN, C_REROLL, C_INNATE, C_ASCEND_INFO, C_ASCEND, C_GEM_INLAY, C_GEM_REMOVE, C_GEM_MERGE, C_GEM_ADVANCE, C_SYNTH, C_ASCEND_TIP].includes(id)) return false;
     if (b.length !== SIZES[id]) throw Error("equip packet length");
     if (!ws.ready) return true;
-    if (id === C_ASCEND) { levelled(ws, b.readInt16BE(4), OP_ASCEND, cfg.ascend, 0); return true; }
+    if (id === C_GEM_MERGE) { gemMerge(ws, b.readInt16BE(0), b.readInt32BE(2), b[6] !== 0); return true; }
+    if (id === C_GEM_ADVANCE) { gemAdvance(ws, b.readInt16BE(0)); return true; }
+    if (id === C_SYNTH) { notice(ws, SYNTH_CLOSED); result(ws, OP_SYNTH, false, b.readInt16BE(0)); return true; }
+    if (id === C_ASCEND_TIP) { ascendTip(ws, b.readInt16BE(0), b[2]); return true; }
+    if (id === C_ASCEND_INFO) { ascendInfo(ws, b.readInt32BE(0), b.readInt16BE(4)); return true; }
+    if (id === C_ASCEND) { ascend(ws, b.readInt32BE(0), b.readInt16BE(4), b.readInt32BE(6)); return true; }
     const slot = b.readInt16BE(0);
     if (id === C_STRENGTHEN) levelled(ws, slot, OP_STRENGTHEN, cfg.strengthen, b[6]);
     else if (id === C_INNATE) levelled(ws, slot, OP_INNATE, cfg.innate, 0);
@@ -387,11 +544,13 @@ module.exports.starBonus = starBonus;
 module.exports.innateBonus = innateBonus;
 module.exports.ascendBonus = ascendBonus;
 module.exports.TYPE_STAT = TYPE_STAT;
+module.exports.normalizeAttrTypes = normalizeAttrTypes;
 module.exports.wearable = wearable;
 module.exports.cfg = cfg;
 module.exports.packets = {
-  C_INFO, C_STRENGTHEN, C_REROLL, C_INNATE, C_AGREE, C_GEM_INLAY, C_GEM_REMOVE, C_ASCEND,
-  S_INFO, S_RESULT, S_CONFIRM,
-  OP_STRENGTHEN, OP_REROLL, OP_INNATE, OP_ASCEND, OP_GEM_INLAY,
+  C_INFO, C_STRENGTHEN, C_REROLL, C_INNATE, C_AGREE, C_GEM_INLAY, C_GEM_REMOVE, C_ASCEND_INFO, C_ASCEND,
+  C_GEM_MERGE, C_GEM_ADVANCE, C_SYNTH, C_ASCEND_TIP,
+  S_INFO, S_RESULT, S_CONFIRM, S_ASCEND_INFO, S_ASCEND_RESULT, S_ASCEND_TIP, S_GEM_MERGE,
+  OP_STRENGTHEN, OP_REROLL, OP_INNATE, OP_ASCEND, OP_GEM_INLAY, OP_SYNTH, OP_GEM_MERGE, OP_GEM_MERGE_ALL, OP_GEM_ADVANCE,
   sizes: SIZES,
 };

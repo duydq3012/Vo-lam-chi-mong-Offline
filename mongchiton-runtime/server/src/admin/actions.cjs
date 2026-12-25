@@ -67,7 +67,7 @@ const mountSet = vipSet(p => p >= CHAR_SLOTS && p <= MOUNT_SLOT_MAX);
 // Wearable sets the catalog actually contains, each derived from it rather than listed by hand, so
 // new definitions join their set on their own. One piece per slot: when a set offers several for the
 // same slot, the strongest wins.
-// Character body gear (positions 1-19, inventory.cjs bodyPosition). Bows and Động Tiêu also sit in 19 but
+// Character body gear (inventory.cjs bodyPosition: the client body slots 1-14, 17, 18). Bows and Động Tiêu also sit in 19 but
 // are the weapon panel's items (equip-upgrade wearable() leaves them out), so no set wears them.
 const wearable = d => d.kind === 2 && bodyPosition(d.position) && equipUpgrade.wearable({ id: d.id });
 const power = d => (d.attack || 0) + (d.defence || 0) + (d.hp || 0) + (d.crit || 0) + (d.dodge || 0);
@@ -678,7 +678,7 @@ function equipForge(r, b) {
   }
   if (b.opts !== undefined) {
     if (!Array.isArray(b.opts)) throw new AdminError('Danh sách thuộc tính không hợp lệ.');
-    const lines = b.opts.map((o, i) => ({ type: int(o?.type, 1, 7, `Loại thuộc tính ${i + 1}`), val: int(o?.val, 0, 1_000_000, `Giá trị thuộc tính ${i + 1}`) }));
+    const lines = b.opts.map((o, i) => ({ type: int(o?.type, 1, 9, `Loại thuộc tính ${i + 1}`), val: int(o?.val, 0, 1_000_000, `Giá trị thuộc tính ${i + 1}`) }));
     apply(equipUpgrade.setOpts(it, lines), lines.length ? `${lines.length} dòng tẩy luyện` : 'xóa thuộc tính tẩy luyện');
   }
   if (!done.length) throw new AdminError('Không có thay đổi nào (cần stars, innate, ascend, gems hoặc opts).');

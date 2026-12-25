@@ -167,6 +167,49 @@ module.exports = function createMeridian({
     state(ws);
     onChange(ws);
   }
+  // Long Châu fed into Chân Long and the Hộ Thể activation. Both return a refusal text or null.
+  function feedLongChau(r, m, count) {
+    if (m.tier !== 1 || count < 1 || count > cfg.longChauMax - m.longChauUsed)
+      return "Số Long Châu không hợp lệ hoặc chưa mở Chân Long.";
+    const error = consume(r, 0, 0, [[cfg.itemLongChau, count]]);
+    if (error) return error;
+    m.longChauUsed += count;
+    return null;
+  }
+  function activateHoThe(r, m) {
+    if (m.tier !== 1 || m.longChauUsed < cfg.longChauMax || m.hoThe)
+      return "Chưa đủ điều kiện kích hoạt Chân Long Hộ Thể.";
+    const error = consume(r, 0, 0, [[cfg.itemHoThe, 1]]);
+    if (error) return error;
+    m.hoThe = true;
+    return null;
+  }
+  // C260 use from the bag. The client never sends ops 4/5 (its panel has no button for them), so
+  // using the item is the only way a player reaches Long Châu progress and Chân Long Hộ Thể. Long
+  // Châu outside Chân Long is left to the generic item path: it is still break material there.
+  function use(ws, item) {
+    if (item?.id !== cfg.itemLongChau && item?.id !== cfg.itemHoThe) return false;
+    const r = ws.role,
+      m = init(r);
+    if (!ws.ready) return true;
+    if (item.id === cfg.itemLongChau && m.tier !== 1) return false;
+    const error =
+      item.id === cfg.itemLongChau ? feedLongChau(r, m, 1) : activateHoThe(r, m);
+    if (error) {
+      send(ws, 112, (w) => w.u8(1).str(error));
+      return true;
+    }
+    // LOCAL text: the client has no notice for either use.
+    send(ws, 112, (w) =>
+      w.u8(0).str(
+        item.id === cfg.itemLongChau
+          ? "Chân Long hấp thu Long Châu (" + m.longChauUsed + "/" + cfg.longChauMax + ")."
+          : "Đã kích hoạt Chân Long Hộ Thể.",
+      ),
+    );
+    changed(ws);
+    return true;
+  }
   function handle(ws, id, b) {
     if (id === 740) {
       if (b.length !== 5) throw Error("meridian open length");
@@ -254,18 +297,11 @@ module.exports = function createMeridian({
       changed(ws);
       return true;
     } else if (act === 4) {
-      let count = a || 1;
-      if (m.tier !== 1 || count < 1 || count > cfg.longChauMax - m.longChauUsed)
-        return fail("Số Long Châu không hợp lệ hoặc chưa mở Chân Long.");
-      error = consume(r, 0, 0, [[cfg.itemLongChau, count]]);
+      error = feedLongChau(r, m, a || 1);
       if (error) return fail(error);
-      m.longChauUsed += count;
     } else if (act === 5) {
-      if (m.tier !== 1 || m.longChauUsed < cfg.longChauMax || m.hoThe)
-        return fail("Chưa đủ điều kiện kích hoạt Chân Long Hộ Thể.");
-      error = consume(r, 0, 0, [[cfg.itemHoThe, 1]]);
+      error = activateHoThe(r, m);
       if (error) return fail(error);
-      m.hoThe = true;
     } else return fail("Thao tác kinh mạch không hợp lệ.");
     m.nextActionAt = now() + 500;
     result(ws, act, 1, a);
@@ -276,6 +312,7 @@ module.exports = function createMeridian({
     init,
     add,
     handle,
+    use,
     qi,
     state,
     config,
@@ -290,3 +327,7 @@ module.exports = function createMeridian({
 };
 module.exports.init = init;
 module.exports.add = add;
+// Chân Long Hộ Thể: "100% miễn dịch Đạn Chỉ Thần Thông" (58004), per the panel's Hộ Thể text.
+// Read without init() so a monster stand-in role is left untouched.
+const immuneToDanChi = (r) => r?.meridian?.tier === 1 && !!r.meridian.hoThe;
+module.exports.immuneToDanChi = immuneToDanChi;

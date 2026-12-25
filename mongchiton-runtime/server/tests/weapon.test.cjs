@@ -388,6 +388,23 @@ test('op 5 activates the hidden attack once; op 6 unseals a grade-7 ám khí wit
   assert.equal(dry.last(112).b.subarray(3).toString(), 'Số lượng [Đá Mở Khóa Ám Khí] của bạn không đủ');
 });
 
+test('a failed bow upgrade reports the luck gained by that try, not the running total', () => {
+  const bow = table.bow.find((r) => r.id === 1);
+  const env = setup({ bag: [{ id: bow.goodsId, count: 99 }, { id: 9142, count: 99 }] });
+  env.weapon.grant(env.role, 'bow', bow.id);
+  for (let i = 0; i < 2; i++) {
+    const before = env.role.weapon.bow.lucky;
+    env.tick();
+    env.setRolls([0.9999]);
+    env.weapon.handle(env.ws, 784, req(2, 0));
+    const res = env.last(786).b;
+    assert.equal(res[1], 0, 'the try failed');
+    assert.ok(env.role.weapon.bow.lucky > before, 'luck grew');
+    assert.equal(res.readInt32BE(2), env.role.weapon.bow.lucky - before, 'S786 carries the gain');
+  }
+  assert.ok(env.role.weapon.bow.lucky > env.last(786).b.readInt32BE(2), 'the total is larger than the last gain');
+});
+
 test('bow and flute upgrades use their own rate and luck columns', () => {
   const bow = table.bow.find((r) => r.id === 1),
     bowRule = create.luckRules.bow(bow);

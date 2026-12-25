@@ -300,7 +300,7 @@ test("upgrade is refused without materials, past the top, below the level gate a
   assert.equal(gated.count(MAT), 9999);
 });
 
-test("a second action inside the 500 ms window is refused", () => {
+test("a second action inside the throttle window is refused", () => {
   const clock = [5000];
   const h = harness({ clock, slots: [{ slot: 100, id: MAT, count: 9999 }], rolls: [0, 0] });
   h.m.handle(h.ws, C_ACT, act(ACT.Upgrade, 1));
@@ -308,9 +308,35 @@ test("a second action inside the 500 ms window is refused", () => {
   h.m.handle(h.ws, C_ACT, act(ACT.Upgrade, 2));
   assert.match(h.text(), /Đợi thao tác/);
   assert.equal(h.j.level, 1);
-  clock[0] += 500;
+  clock[0] += 300;
   h.m.handle(h.ws, C_ACT, act(ACT.Upgrade, 2));
   assert.equal(h.j.level, 2);
+});
+
+test("the client's auto-upgrade retry, 400 ms after a failed roll, is not throttled", () => {
+  const clock = [5000];
+  const h = harness({ clock, slots: [{ slot: 100, id: MAT, count: 9999 }], rolls: [0.99, 0.99] });
+  h.m.handle(h.ws, C_ACT, act(ACT.Upgrade, 1));
+  assert.equal(h.result().status, STATUS.Fail);
+  clock[0] += 400;
+  h.m.handle(h.ws, C_ACT, act(ACT.Upgrade, 1));
+  assert.equal(h.result().status, STATUS.Fail, "a Refused result would stop the client's auto loop");
+});
+
+test("skillBonus() gives a skill the tiers() field of its tab, without touching the role", () => {
+  const definitions = require("../data/skills.json");
+  const r = { jingjie: { level: cfg.top, floor: cfg.top } },
+    t = create.tiers({ jingjie: { level: cfg.top, floor: cfg.top } });
+  const byTab = (tab) => definitions.find((s) => s.tab === tab)?.id;
+  assert.equal(create.skillBonus(r, byTab(1)), t.attPhai);
+  assert.equal(create.skillBonus(r, byTab(2)), t.attGiangHo);
+  const other = byTab(3) ?? byTab(4) ?? byTab(5);
+  if (other) assert.equal(create.skillBonus(r, other), t.attOther);
+  assert.equal(create.skillBonus(r, byTab(9)), 0, "Đan Điền's own võ học are in no group");
+  assert.equal(create.skillBonus({ jingjie: { level: 1 } }, byTab(1)), cfg.levels[0].attPhai);
+  const bare = {};
+  assert.equal(create.skillBonus(bare, byTab(1)), 0);
+  assert.deepEqual(bare, {});
 });
 
 test("add() fills atk/def/hp/mp/pp from the realms and the five captured weilie numbers on top", () => {

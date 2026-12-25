@@ -755,8 +755,10 @@ module.exports = function createWeapon({
       s.bow.lucky = 0;
       bowResult(ws, op, 1, next.id);
     } else {
+      // The panel floats S786's value as "+N" (the luck gained this try); S785 carries the total.
+      const before = s.bow.lucky;
       s.bow.lucky = nextLuck(rule, s.bow.lucky);
-      bowResult(ws, op, 0, s.bow.lucky);
+      bowResult(ws, op, 0, s.bow.lucky - before);
     }
     bowState(ws);
     changed(ws);

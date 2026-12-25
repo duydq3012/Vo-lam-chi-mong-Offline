@@ -40,13 +40,14 @@ test('Chan Khi x2 doubles the Be Quan chan khi claim and nothing else changes wi
   assert.equal(use(1102).count,2);assert.equal(buffs.zhenqiMultiplier(ws.role),2);
   assert.equal(use(1102).count,2);
   assert.equal(buffs.expMultiplier(ws.role),1);
-  const claim=zhenqiMultiplier=>{
-   const r={biguan:{startAt:0},zhenqi:{now:0,max:1e9},level:1,inventory:{slots:[]}};
-   const bg=require('../src/gameplay/biguan.cjs')({send:()=>{},save:()=>{},reward:()=>0,zhenqiMultiplier,now:()=>3600000});
+  // One hour accrued, with the pill's one-hour window covering all of it.
+  const claim=effects=>{
+   const r={biguan:{startAt:0},zhenqi:{now:0,max:1e9},level:1,inventory:{slots:[]},combat:{effects}};
+   const bg=require('../src/gameplay/biguan.cjs')({send:()=>{},save:()=>{},reward:()=>0,now:()=>3600000});
    bg.handle({ready:true,role:r},744,Buffer.from([1]));return r.zhenqi.now;
   };
-  const base=claim(()=>1);
-  assert.ok(base>0);assert.equal(claim(()=>2),base*2);
+  const base=claim({});
+  assert.ok(base>0);assert.equal(claim({1102:{until:3600000,duration:3600000}}),base*2);
  }finally{game.effects.close();}
 });
 
@@ -79,7 +80,7 @@ test('guild skill books need the guild contribution and Dan Dien books point at 
 test('items used inside panels name the panel; unmapped items get the short fallback',()=>{
  const {game,use,notices}=setup();
  try{
-  const expect={1001:'Cường hóa',1003:'Tẩy luyện',1021:'Thiên sinh',9109:'Thăng cấp',1010:'Kinh mạch',9105:'Ám khí',2042:'Giáng Long',9408:'Dịch Cân',2031:'Bang hội',1201:'hồi sinh',1007:'Thú cưỡi'};
+  const expect={1001:'Cường hóa',1003:'Tẩy luyện',1021:'Thiên sinh',9354:'Thăng cấp',9356:'Thăng cấp',1010:'Kinh mạch',9105:'Ám khí',2042:'Giáng Long',9408:'Dịch Cân',2031:'Bang hội',1201:'hồi sinh',1007:'Thú cưỡi'};
   for(const [id,word] of Object.entries(expect)){
    const it=use(Number(id));const text=notices().at(-1);
    assert.equal(it.count,3,`item ${id} must not be consumed`);assert.ok(text.includes(word),`${id}: ${text}`);

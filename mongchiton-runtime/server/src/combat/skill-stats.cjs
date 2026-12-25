@@ -1,7 +1,8 @@
 // Numeric increments are transcribed from the shipped skill descriptions.
 // A learned skill's level, plus the levels Dịch Cân Kinh (+N on Cách Không Độ Khí / Từ Hàng Phổ Độ)
 // and Giáng Long Thập Bát Chưởng ("Tầng võ học cộng thêm") add on top of it.
-const kungfuBonus=(role,id)=>require('../gameplay/dck.cjs').skillBonus(role,id)+require('../gameplay/gl18.cjs').skillBonus(role,id);
+const kungfuBonus=(role,id)=>require('../gameplay/dck.cjs').skillBonus(role,id)+require('../gameplay/gl18.cjs').skillBonus(role,id)
+  +require('../gameplay/dantian.cjs').skillBonus(role,id)+require('../gameplay/jingjie.cjs').skillBonus(role,id);
 function level(role,id) {
   const n=role.known?.[id]?.level;
   return Number.isSafeInteger(n)&&n>0?n+kungfuBonus(role,id):0;

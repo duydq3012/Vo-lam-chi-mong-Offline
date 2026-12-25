@@ -74,7 +74,7 @@ test("original client HTTP and binary login, movement persistence, invalid sessi
     for(let i=0;i < 300&&!messages.some(b=>b.readInt32BE(2)===102);i++)await new Promise(r=>setTimeout(r,10));
     assert.deepEqual(
       messages.map((b) => b.readInt32BE(2)),
-      [101, 113, 380, 1210, 210, 1400, 211, 1212, 240, 1660, 1441, 241, 241, 850, 102],
+      [101, 113, 380, 1210, 210, 1400, 211, 1212, 1404, 595, 598, 240, 1660, 1441, 241, 241, 850, 102],
     );
     const health = await (await fetch("http://127.0.0.1:" + port + "/healthz")).json();
     assert.equal(health.ok, true);
@@ -142,14 +142,14 @@ test("original client HTTP and binary login, movement persistence, invalid sessi
     await until(() => (state = readState()).roles[0].known["51011"]?.slot === 4);
     assert.equal(state.roles[0].known["51011"].slot, 4);
     const walletBefore = state.roles[0].wallet.gold;
-    destination.writeInt32BE(20002);
+    destination.writeInt32BE(20029);                  // level 0: no entry level to meet
     ws.send(frame(2041, destination));
     for (let i = 0; i < 100; i++) {
       await new Promise(r => setTimeout(r, 10));
       state = JSON.parse(fs.readFileSync(path.join(dir, "state.json")));
-      if (state.roles[0].scene === 20002) break;
+      if (state.roles[0].scene === 20029) break;
     }
-    assert.equal(state.roles[0].scene, 20002);
+    assert.equal(state.roles[0].scene, 20029);
     assert.equal(state.roles[0].wallet.gold, walletBefore - 1);
     // Repeated requests during scene loading must never charge twice.
     ws.send(frame(2041, destination));
@@ -157,7 +157,7 @@ test("original client HTTP and binary login, movement persistence, invalid sessi
     state = JSON.parse(fs.readFileSync(path.join(dir, "state.json")));
     assert.equal(state.roles[0].wallet.gold, walletBefore - 1);
     // The client's fallback attack (C6 u32 target + u16 0) is a valid packet: the socket stays open.
-    ws.send(frame(2, Buffer.from([0, 0, 78, 34])));                 // scene 20002 ready, so C6 is handled
+    ws.send(frame(2, Buffer.from([0, 0, 78, 61])));                 // scene 20029 ready, so C6 is handled
     await new Promise(r => setTimeout(r, 40));
     const fallback = Buffer.alloc(6);
     fallback.writeUInt32BE(500001);
@@ -183,7 +183,7 @@ test("original client HTTP and binary login, movement persistence, invalid sessi
     assert.equal(secondMessages[0].readInt32BE(2), 101);
     assert.ok(secondMessages.some(b => b.readInt32BE(2) === 102), "the new socket enters the scene");
     // Its C2 still works after the old socket's close event (that must not remove the new session).
-    second.send(frame(2, Buffer.from([0, 0, 78, 34])));
+    second.send(frame(2, Buffer.from([0, 0, 78, 61])));
     for (let i = 0; i < 300 && !secondMessages.some(b => b.readInt32BE(2) === 103); i++) await new Promise(r => setTimeout(r, 10));
     assert.ok(secondMessages.some(b => b.readInt32BE(2) === 103), "the new session is in the world");
     assert.equal(second.readyState, WebSocket.OPEN);

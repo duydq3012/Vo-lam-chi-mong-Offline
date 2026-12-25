@@ -32,13 +32,20 @@ const bossIds = (() => {
 })();
 // A monster's cfgId (captured in resolved-data/original-monsters.json) picks its band. A cfgId that
 // is in no band keeps the generic pools only; the newbie band is intentionally empty of extra pools.
-const bandByCfg = new Map();
-for (const band of tables.bands) for (const cfg of band.cfgIds) bandByCfg.set(cfg, band);
-const excluded = new Set(rules.excludeCfgIds);
+const bandByCfg = new Map(), excluded = new Set();
+function rebuild() {
+  bandByCfg.clear(); excluded.clear();
+  for (const band of tables.bands) for (const cfg of band.cfgIds) bandByCfg.set(cfg, band);
+  for (const cfg of rules.excludeCfgIds) excluded.add(cfg);
+}
+rebuild();
+// An admin edit (server/src/config/store.cjs) replaces rules/tables in place; only these indexes are derived.
+require('../config/store.cjs').onChange('drop-tables', rebuild);
+require('../config/store.cjs').onChange('drop-rules', rebuild);
 
 module.exports = function drops({ send, world, save, collision, notice, changed = () => {},
   members = ws => [ws.role.id], random = Math.random, now = Date.now,
-  itemDefs = require('./inventory.cjs').itemDefinitions, grant, questDrops = [] }) {
+  itemDefs = require('./inventory.cjs').itemDefinitions, grant, questDrops = [], wants = () => true, picked = () => {} }) {
   const defs = new Map(itemDefs.map(d => [d.id, d]));
   // Publisher quest drops (resolved-data/publisher/quest-drops.json, wired in gameplay.cjs): a monster
   // cfgId on a scene drops a specific quest item. It reuses this pipeline — the item spawns as a normal
@@ -73,12 +80,15 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
 
   // Everything one kill drops, before placement. Exported for the tests through `roll`.
   // The generic rarity pools apply to every monster; the band pools (matched by cfgId) and, for a
-  // type-2 boss, the boss bonus pools are layered on after them. The kill is still capped at the
+  // type-2 boss, the boss bonus pools are layered on top. The kill is still capped at the
   // tier's maxPerKill, so a boss drops more and better and each band pulls level-appropriate loot.
+  // The cap cuts from the end, so the boss bonus and band pools are rolled before the generic ones,
+  // and a guaranteed money drop (chance 1, the boss tier) keeps its slot: the generic pools are the
+  // ones trimmed. Money that only might drop (the normal tier) is still cut when the items fill the cap.
   function roll(d, role) {
     const boss = isBoss(d), tier = boss ? rules.boss : rules.normal, level = d.level || 1, out = [];
     const band = bandByCfg.get(d.cfgId);
-    const pools = [...rules.pools, ...(band?.pools || []), ...(boss ? tables.boss.bonus : [])];
+    const pools = [...(boss ? tables.boss.bonus : []), ...(band?.pools || []), ...rules.pools];
     for (const pool of pools) {
       const chance = boss ? pool.bossChance : pool.chance, rolls = boss ? pool.bossRolls || 1 : 1;
       const eligible = pool.items.filter(e => {
@@ -97,9 +107,12 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
       }
     }
     const money = tier.money;
-    if (money && random() < money.chance)
-      out.push({ itemId: MONEY, count: Math.max(1, Math.floor((money.base + money.perLevel * level) * money.multiplier * (0.5 + random()))),
-        quality: 1, rare: false, category: 'money' });
+    if (money && random() < money.chance) {
+      const coin = { itemId: MONEY, count: Math.max(1, Math.floor((money.base + money.perLevel * level) * money.multiplier * (0.5 + random()))),
+        quality: 1, rare: false, category: 'money' };
+      if (money.chance >= 1 && tier.maxPerKill > 0) return [...out.slice(0, tier.maxPerKill - 1), coin];
+      out.push(coin);
+    }
     return out.slice(0, tier.maxPerKill);
   }
 
@@ -144,8 +157,9 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
 
   function sweep(t = now()) {
     for (const item of ground.values()) if (t >= item.expires) remove(item);
-    for (const scene of new Set([...ground.values()].map(i => i.scene))) {
-      const list = [...ground.values()].filter(i => i.scene === scene);
+    // The cap is per place: each dungeon copy of a scene keeps its own drops.
+    for (const place of new Set([...ground.values()].map(i => i.place))) {
+      const list = [...ground.values()].filter(i => i.place === place);
       for (const item of list.slice(0, Math.max(0, list.length - rules.maxPerScene))) remove(item);
     }
   }
@@ -156,9 +170,14 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
     sweep();
     const scene = d.entity.scene, place = d.entity.place ?? scene;
     const list = roll(d, ws.role);
-    // Publisher quest items this monster drops on this scene (guaranteed), added to the rolled loot.
+    // Publisher quest items this monster drops on this scene, added to the rolled loot: guaranteed, but
+    // only while the killer holds a quest that still needs the item. Without that check every kill of
+    // the monster dropped one and treo máy filled bags with quest items nobody could use.
+    // They go first: when the tiles around the corpse are full, the rolled loot is what gets cut.
+    const quest = [];
     for (const itemId of questByScene.get(scene)?.get(d.cfgId) || [])
-      list.push({ itemId, count: 1, quality: defs.get(itemId)?.quality || 1, rare: false, category: 'task' });
+      if (wants(ws, itemId)) quest.push({ itemId, count: 1, quality: defs.get(itemId)?.quality || 1, rare: false, category: 'task' });
+    list.unshift(...quest);
     if (!list.length) return [];
     const owners = members(ws), spots = places(scene, d.x, d.y, list.length, place);
     return list.slice(0, spots.length).map((drop, i) => spawn(scene, spots[i], drop, owners, place));
@@ -188,6 +207,7 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
       r.copper = (r.copper || 0) + item.count;
     } else if (!grant(r, item.itemId, item.count)) return BAG_FULL;
     remove(item);
+    picked(ws, item);
     send(ws, 244, w => w.i32(item.itemId).i32(item.count).u8(1));
     if (item.itemId === MONEY) notice(ws, `Nhặt được ${item.count} đồng.`);
     else if (item.rare) send(ws, 253, () => {});
@@ -222,6 +242,9 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
     if (item.category === 'task') return !!c.isAutoPickUpTask;
     return !!c.isAutoPickUpOther;
   }
+  // Quest items are picked up as far out as auto hunts quest monsters (auto.cjs QUEST_RANGE, LOCAL 30):
+  // a quest kill outside the chosen range must not leave its quest drop behind.
+  const TASK_PICK_RANGE = 30;
   function autoPick(ws, c, a, t = now()) {
     const r = ws.role;
     // A drop given up is set aside for LOOT_RETRY_MS, not for good: the walk can fail for a moment (a cast,
@@ -233,7 +256,7 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
     if (ws.lootFull && used < ws.lootFull.used) ws.lootFull = null;
     const list = [...ground.values()].filter(item => item.place === (ws.entity?.place ?? r.scene) && t < item.expires && !skip.has(item.id)
       && !protectedFor(ws, item, t) && (!ws.entity?.visible || ws.entity.visible.has(item.entity))
-      && distance(a, item) <= c.afkRangeCount && !ws.lootFull?.ids.has(item.id) && wanted(c, item, r))
+      && distance(a, item) <= (item.category === 'task' ? Math.max(c.afkRangeCount, TASK_PICK_RANGE) : c.afkRangeCount) && !ws.lootFull?.ids.has(item.id) && wanted(c, item, r))
       .sort((x, y) => (y.rare ? 1 : 0) - (x.rare ? 1 : 0) || distance(r, x) - distance(r, y));
     const item = list[0];
     if (!item) { ws.loot = null; return false; }
@@ -270,3 +293,4 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
 };
 module.exports.rules = rules;
 module.exports.tables = tables;
+module.exports.bossIds = bossIds;

@@ -128,7 +128,11 @@ function fits(d,role){
 }
 // Character body positions (client et[]: 1-12 base gear, 13 特殊, 14 神器, 15/16 玉佩, 17 游龙之刃,
 // 18 轩辕剑, 19 弓). 0 is "not equipment" and 20 has no slot; 21-24 are mount gear (mountGear()).
-const bodyPosition=p=>Number.isInteger(p)&&p>=1&&p<=19;
+// Only 1-14, 17 and 18 are wearable: the client's body-slot test (chunk-LTSCT4IL `l()`, bounds from
+// chunk-QG56HPWB) is {1..14, 17, 18, 52}, so a record at 15/16/19 is treated as a bag key, deleted on the
+// next bag list and has no panel cell to take it off from. 52 (artifacts) is not supported here.
+const bodyPosition=p=>Number.isInteger(p)&&((p>=1&&p<=14)||p===17||p===18);
+const HIDDEN_BODY=new Set([15,16,19]);
 // Variable-length instance tail (chunk-LTSCT4IL `I`): dur, innate, stars[], opts[], durMax, gems[],
 // cvFlags, cvVal, ascend. Byte-identical to the previous fixed tail for an item with no upgrades, and
 // the one place stars/opts/gems/innate/ascend reach the wire so the equip-upgrade systems show up
@@ -187,6 +191,11 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
         if (map) for (const it of r.inventory.slots) if (map[it.id]) it.id = map[it.id];
       }
       r.inventory.originalCatalogVersion = CATALOG_VERSION;
+      // Saves that wore a piece in a slot the client cannot show (see bodyPosition) get it back in the
+      // bag while there is room; with a full bag it stays put until the next login.
+      for (const it of r.inventory.slots) if (HIDDEN_BODY.has(it.slot)) {
+        for (let s = 100; s < 100 + r.inventory.pages * 30; s++) if (!r.inventory.slots.some(v => v.slot === s)) { it.slot = s; break; }
+      }
     }
     r.wallet ??= {gold:1000,locked:0};
     r.inventory ??= { pages: 1, slots: [ { slot: 100, id: 900001, count: 20 }, { slot: 101, id: 900002, count: 20 } ], cooldown: 0, originalCatalogVersion: CATALOG_VERSION };
@@ -235,7 +244,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
     held(ws, inv.slots.filter(it=>it.slot>=100));
     send(ws, 241, w => {
       w.u8(2).u8(inv.pages).u16(inv.slots.filter(it=>it.slot>=100).length);
-      for(const it of inv.slots.filter(it=>it.slot>=100)) { w.i16(it.slot).i32(it.id).i32(it.count).u8(qualityOf(it)).u8(1); writeInstanceTail(w,it); }
+      for(const it of inv.slots.filter(it=>it.slot>=100)) { w.i16(it.slot).i32(it.id).i32(it.count).u8(qualityOf(it)).u8(it.bind?1:0); writeInstanceTail(w,it); }
     });
   }
   function body(ws) {
@@ -243,7 +252,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
     held(ws, worn);
     send(ws,241,w=>{
       w.u8(1).u8(1).u16(worn.length);
-      for(const it of worn) { w.i16(it.slot).i32(it.id).i32(1).u8(qualityOf(it)).u8(1); writeInstanceTail(w,it); }
+      for(const it of worn) { w.i16(it.slot).i32(it.id).i32(1).u8(qualityOf(it)).u8(it.bind?1:0); writeInstanceTail(w,it); }
     });
   }
   function bonuses(r) {
@@ -256,9 +265,12 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
     }
     return result;
   }
-  function add(r,d,count) {
+  // Khoá (bound) is per instance: `bind: true` cannot be traded, mailed or put on a stall and sells to an
+  // NPC at half price. Bound and unbound stacks of the same item never merge. Items saved before this
+  // flag existed carry none and count as unbound.
+  function add(r,d,count,bind=false) {
     const inv=r.inventory,limit=d.stack||99,bag=inv.slots.filter(it=>it.slot>=100);
-    const stacks=bag.filter(it=>it.id===d.id);
+    const stacks=bag.filter(it=>it.id===d.id&&!!it.bind===!!bind);
     if(stacks.reduce((n,it)=>n+limit-it.count,0)+(inv.pages*30-bag.length)*limit<count)return false;
     let left=count;
     for(const it of stacks){const n=Math.min(limit-it.count,left);it.count+=n;left-=n;}
@@ -266,7 +278,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
     // granted weapon arrives with its stars/opts/innate. Stackable items never have presets.
     const preset=presetTail(d);
     for(let slot=100;left>0;slot++)if(!inv.slots.some(it=>it.slot===slot)){
-      const n=Math.min(limit,left);inv.slots.push({slot,id:d.id,count:n,...preset});left-=n;
+      const n=Math.min(limit,left);inv.slots.push({slot,id:d.id,count:n,...preset,...(bind?{bind:true}:{})});left-=n;
     }
     return true;
   }
@@ -302,7 +314,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
     if(id===842){send(ws,853,w=>w.i32(row.id).i32(d.id).i32(row.price).i32(mallLimits.has(row.id)?Math.max(0,mallLimits.get(row.id)-(limitState(ws.role)[row.id]||0)):-1).u8(row.tab).str(row.name).i32(row.iconBig).str(row.effect));return true;}
     const count=b.readInt32BE(4),cost=count*row.price,key=row.tab===5?'locked':'gold',purchases=limitState(ws.role);
     if(mallLimits.has(row.id)&&(purchases[row.id]||0)+count>mallLimits.get(row.id)){send(ws,112,w=>w.u8(1).str('Đã vượt giới hạn mua hôm nay.'));return true;}
-    if(count<1||count>9999||cost>ws.role.wallet[key]||!add(ws.role,d,count)){
+    if(count<1||count>9999||cost>ws.role.wallet[key]||!add(ws.role,d,count,key==='locked')){
       send(ws,112,w=>w.u8(1).str('Không đủ TPoint hoặc chỗ trống trong túi.'));return true;
     }
     ws.role.wallet[key]-=cost;purchases[row.id]=(purchases[row.id]||0)+count;save();wallet(ws);snapshot(ws);limits(ws,row.tab);
@@ -323,7 +335,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
       try { scenes.set(r.scene, require('../../../resolved-data/scene/' + r.scene + '.json')); }
       catch { return null; }
     }
-    const n = scenes.get(r.scene).npcs?.find(n => n.id === id && Math.max(Math.abs(n.x-r.x),Math.abs(n.y-r.y)) <= 8);
+    const n = scenes.get(r.scene).npcs?.find(n => n.id === id && Math.max(Math.abs(n.x-r.x),Math.abs(n.y-r.y)) <= 9); // the client keeps an NPC dialog open up to 9 tiles
     const info = merchantInfo(n);
     return info ? { ...n, ...info } : null;
   }
@@ -441,8 +453,8 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
       // or salePrice 0 — most original defs) it asks "Món này bán không được đồng nào. Bán cho chủ tiệm?"
       // and still sends C268. Refusing salePrice 0 here made nearly every original item unsellable.
       if(!((d.flags??(d.salePrice?3:0))&1)){notice('Vật phẩm này không thể bán.');return true;}
-      // Inventory instances are bound in this local protocol; match client half-price calculation.
-      amount=Math.floor((d.salePrice||0)*count*0.5);
+      // The client prices a bound item at half its salePrice and an unbound one in full (main.js shop sell).
+      amount=Math.floor((d.salePrice||0)*count*(it.bind?0.5:1));
       if(!Number.isSafeInteger(r.copper+amount)) return true;
       it.count-=count;inv.slots=inv.slots.filter(it=>it.count>0);r.copper+=amount;
     }
@@ -509,7 +521,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
       const worn=slots.filter(it=>it.slot<100);
       const bag=slots.filter(it=>it.slot>=100).sort((a,b)=>a.id-b.id||a.slot-b.slot);
       const merged=[];
-      for(const it of bag) { let left=it.count;const limit=defById.get(it.id)?.stack||99; for(const old of merged) if(old.id===it.id && old.count<limit) { const n=Math.min(limit-old.count,left);old.count+=n;left-=n; } if(left) merged.push({...it,count:left}); }
+      for(const it of bag) { let left=it.count;const limit=defById.get(it.id)?.stack||99; for(const old of merged) if(old.id===it.id && !!old.bind===!!it.bind && old.count<limit) { const n=Math.min(limit-old.count,left);old.count+=n;left-=n; } if(left) merged.push({...it,count:left}); }
       inv.slots=[...worn,...merged.map((it,i)=>({...it,slot:100+i}))];
     } else if(!item || !valid(r,slot)) return true;
     else if(id===262) slots.splice(slots.indexOf(item),1);
@@ -525,7 +537,8 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
       if(target===0) target=empty();
       if(!valid(r,target)||target===slot) return true;
       const other=slots.find(it=>it.slot===target);
-      if(other?.id===item.id) { const n=Math.min((defById.get(item.id)?.stack||99)-other.count,item.count);other.count+=n;item.count-=n; }
+      // Bound and unbound stacks never merge (see add()); a drag between them swaps instead.
+      if(other?.id===item.id && !!other.bind===!!item.bind) { const n=Math.min((defById.get(item.id)?.stack||99)-other.count,item.count);other.count+=n;item.count-=n; }
       else { if(other) other.slot=slot; item.slot=target; }
     } else if(id===260) {
       const d=defById.get(item.id), count=b.readInt32BE(6);
@@ -601,7 +614,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
     save();snapshot(ws);
     return true;
   }
-  function writeItem(w,it){w.i16(it.slot).i32(it.id).i32(it.count||1).u8(qualityOf(it)).u8(1);writeInstanceTail(w,it);}
+  function writeItem(w,it){w.i16(it.slot).i32(it.id).i32(it.count||1).u8(qualityOf(it)).u8(it.bind?1:0);writeInstanceTail(w,it);}
   function mountGear(ws,m,slot,equip){
     const r=ws.role;init(r);const inv=r.inventory;
     if(equip){const it=inv.slots.find(v=>v.slot===slot&&slot>=100),d=defById.get(it?.id);
@@ -626,7 +639,7 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
       else if(ok)ok=add(r,d,it.count);
       if(!ok){inv.slots=before;return false;}}
     return true;}
-  return {init,login,qualities,held,shopNeed,sceneSeller,buyFromScene,handle,snapshot,body,wallet,bonuses,writeItem,mountGear,mountBonuses,take,receive,grant(r,id,count){init(r);const d=defById.get(id);return !!d&&Number.isSafeInteger(count)&&count>0&&add(r,d,count);}};
+  return {init,login,qualities,held,shopNeed,sceneSeller,buyFromScene,handle,snapshot,body,wallet,bonuses,writeItem,mountGear,mountBonuses,take,receive,grant(r,id,count,bind=true){init(r);const d=defById.get(id);return !!d&&Number.isSafeInteger(count)&&count>0&&add(r,d,count,bind);}};
 };
 
 module.exports.itemDefinitions=defs;

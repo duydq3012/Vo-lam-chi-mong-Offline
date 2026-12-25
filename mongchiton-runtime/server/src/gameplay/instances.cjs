@@ -23,7 +23,7 @@ const S = { menu: 320, list: 670, ask: 671, status: 672, countdown: 673, fail: 6
 const MODE_LENH = 3, GUARDS = new Set([2456, 2457]);
 
 module.exports = function instances({ send, clients, save, world, scenes, collision, team = () => null,
-  actors = () => null, drop = () => {}, reward = () => 0, stop = () => {}, alive = () => true,
+  actors = () => null, drop = () => {}, reward = () => 0, refresh = () => {}, stop = () => {}, alive = () => true,
   data = catalog, now = () => Date.now() }) {
   // Only offer dungeons whose every floor scene is actually loaded, so a chain that lives in an
   // optional scene layer (e.g. Tàng Kinh Các, build 29ee050459b0) is dropped cleanly when absent.
@@ -32,6 +32,8 @@ module.exports = function instances({ send, clients, save, world, scenes, collis
   const floorScenes = new Set(defs.flatMap(d => d.floors));
   const runs = new Map(), asks = new Map();
   let nextRun = 1, nextAsk = 1, swept = 0;
+  // LOCAL rule: how long a copy waits for a member who dropped out without using the exit.
+  const grace = (data.rejoinGraceSecs ?? 120) * 1000;
   const notice = (ws, text) => send(ws, S.notice, w => w.u8(1).str(text));
   const fail = (ws, text) => send(ws, S.fail, w => w.str(text));
   const online = id => [...clients].find(p => p.readyState === 1 && p.role?.id === id);
@@ -59,6 +61,15 @@ module.exports = function instances({ send, clients, save, world, scenes, collis
   // last) wins over a single uniform `next`; both are the enable:false next-floor portals from
   // volamcm/scenes.json. Thiên Quan uses a uniform next; Doanh Trại/Tàng Kinh Các vary by floor.
   const nextAt = (def, i) => def.nexts ? (Array.isArray(def.nexts[i]) ? { x: def.nexts[i][0], y: def.nexts[i][1] } : null) : (def.next || null);
+  // Every next-floor gate of floor `i`: the catalogued one first, then any other portal of the floor
+  // scene that leads to the next floor (Mê Cung floors carry a second one at (116,28)). The client
+  // treats an unannounced portal as open, so each of them must be announced and must work.
+  function gates(def, i) {
+    const main = nextAt(def, i), to = def.floors[i + 1];
+    if (!main || to === undefined) return [];
+    const extra = (scenes.get(def.floors[i])?.trans || []).filter(t => t.target === to && !near(t, main.x, main.y, 1));
+    return [main, ...extra.map(t => ({ x: t.x, y: t.y }))];
+  }
   // Players arrive two tiles clear of the floor's portals, next to the way out.
   function arrival(def, sceneId, nextPoint) {
     const portals = [...(scenes.get(sceneId)?.trans || []), ...(nextPoint ? [nextPoint] : [])];
@@ -214,11 +225,13 @@ module.exports = function instances({ send, clients, save, world, scenes, collis
   function ports(ws) {
     const run = runs.get(ws.place?.run);
     if (!run || ws.place.floor >= run.def.floors.length - 1) return;
-    const f = floor(run, ws.place.floor), next = nextAt(run.def, f.index);
-    if (!next) return;
+    const f = floor(run, ws.place.floor), list = gates(run.def, f.index);
+    if (!list.length) return;
     const to = scenes.get(run.def.floors[f.index + 1]);
-    send(ws, S.ports, w => w.i32(f.scene).u8(1).i32(f.scene * 10 + 1).i16(next.x).i16(next.y)
-      .str(to?.name || '').u8(f.cleared ? 1 : 0));
+    send(ws, S.ports, w => {
+      w.i32(f.scene).u8(list.length);
+      list.forEach((g, k) => w.i32(f.scene * 10 + 1 + k).i16(g.x).i16(g.y).str(to?.name || '').u8(f.cleared ? 1 : 0));
+    });
   }
   const inside = run => [...run.members].map(online).filter(ws => ws?.place?.run === run.id);
   const onFloor = (run, index) => inside(run).filter(ws => ws.place.floor === index);
@@ -238,24 +251,26 @@ module.exports = function instances({ send, clients, save, world, scenes, collis
     for (const ws of inside(run)) leave(ws, true);
     for (const f of run.floors) if (f) drop(f.place.key);
   }
-  function problem(ws, def) {
+  // `run`: the copy being joined. Going back into a copy the role already entered costs no entry.
+  function problem(ws, def, run) {
     const r = ws.role;
     if (ws.place || r.dungeon) return 'đang ở trong phó bản.';
     if (!alive(ws)) return 'đã tử vong.';
     if ((r.level || 1) < def.levelMin) return `cần đạt cấp ${def.levelMin}.`;
-    if ((daily(r)[def.id] || 0) >= def.daily) return 'đã hết lượt vào hôm nay.';
+    if (!run?.joined.has(r.id) && (daily(r)[def.id] || 0) >= def.daily) return 'đã hết lượt vào hôm nay.';
     return null;
   }
   function join(run, ws, index = 0) {
     const r = ws.role, counts = daily(r);
-    counts[run.def.id] = (counts[run.def.id] || 0) + 1;
+    if (!run.joined.has(r.id)) counts[run.def.id] = (counts[run.def.id] || 0) + 1;
+    run.joined.add(r.id);
     r.dungeon = { run: run.id, id: run.def.id, home: { scene: r.scene, x: r.x, y: r.y } };
     run.members.add(r.id);
     const f = floor(run, index);
     warp(ws, f.scene, arrival(run.def, f.scene, nextAt(run.def, index)), f.place);
   }
   function start(def, members, teamId) {
-    const run = { id: nextRun++, def, team: teamId ?? null, start: now(), life: def.lifeMinutes * 60000, floors: [], members: new Set(), done: false, closeAt: 0 };
+    const run = { id: nextRun++, def, team: teamId ?? null, start: now(), life: def.lifeMinutes * 60000, floors: [], members: new Set(), joined: new Set(), away: new Map(), done: false, closeAt: 0 };
     runs.set(run.id, run);
     for (const ws of members) join(run, ws);
     return run;
@@ -276,12 +291,15 @@ module.exports = function instances({ send, clients, save, world, scenes, collis
     if (mode === MODE_LENH) return fail(ws, 'Phó bản này không thể dùng Phó Bản Lệnh để vào');
     if ([...asks.values()].some(a => a.members.includes(r.id))) return fail(ws, 'Đang chờ đội xác nhận vào phó bản.');
     const t = team(ws);
-    // A teammate already inside: join that copy on the floor the team has reached.
-    const running = t && [...runs.values()].find(run => run.team === t.id && run.def === def && !run.done && run.members.size);
+    // A teammate already inside, or a copy this role was in before a reconnect or a town revive:
+    // join it on the floor the team has reached (a returning member on the furthest floor opened).
+    const running = [...runs.values()].find(run => run.def === def && !run.done
+      && ((t && run.team === t.id && run.members.size) || run.joined.has(r.id)));
     if (running) {
-      const issue = problem(ws, def);
+      const issue = problem(ws, def, running);
       if (issue) return fail(ws, `${r.name} ${issue}`);
-      return join(running, ws, Math.max(...inside(running).map(p => p.place.floor), 0));
+      const back = running.joined.has(r.id) ? running.floors.length - 1 : 0;
+      return join(running, ws, Math.max(...inside(running).map(p => p.place.floor), back));
     }
     const party = t ? t.members.map(online).filter(p => p?.ready && p.role.scene === r.scene) : [ws];
     if (t && t.leader !== r.id && party.length > 1) return fail(ws, 'Ngươi không phải đội trưởng, không thể truyền tống phó bản');
@@ -330,8 +348,8 @@ module.exports = function instances({ send, clients, save, world, scenes, collis
   function portal(ws, x, y) {
     const run = runs.get(ws.place.run), r = ws.role;
     if (!run || !ws.ready) return;
-    const last = ws.place.floor >= run.def.floors.length - 1, next = last ? null : nextAt(run.def, ws.place.floor);
-    if (next && near({ x, y }, next.x, next.y, 1) && near(r, next.x, next.y, 1)) return advance(ws, run);
+    const last = ws.place.floor >= run.def.floors.length - 1;
+    if (!last && gates(run.def, ws.place.floor).some(g => near({ x, y }, g.x, g.y, 1) && near(r, g.x, g.y, 1))) return advance(ws, run);
     const exit = exits(run.def, r.scene).find(t => near({ x, y }, t.x, t.y, 1) && near(r, t.x, t.y, 1));
     if (exit) leave(ws, true, 'Đã rời phó bản.');
   }
@@ -339,6 +357,7 @@ module.exports = function instances({ send, clients, save, world, scenes, collis
     run.done = true; run.closeAt = now() + data.closeAfterClearSecs * 1000;
     for (const ws of inside(run)) {
       const levels = reward(ws.role, run.def.reward?.exp || 0, run.def.reward?.copper || 0);
+      refresh(ws, levels);
       notice(ws, `Vượt phó bản ${run.def.name}: +${run.def.reward?.exp || 0} EXP, +${run.def.reward?.copper || 0} đồng.${levels ? ` Đạt cấp ${ws.role.level}!` : ''} Phó bản đóng sau ${data.closeAfterClearSecs} giây.`);
     }
     save();
@@ -370,10 +389,17 @@ module.exports = function instances({ send, clients, save, world, scenes, collis
     for (const run of [...runs.values()]) {
       for (const id of [...run.members]) {
         const ws = online(id);
-        if (!ws) { run.members.delete(id); continue; }                       // logged out: login() relocates
-        if (ws.place?.run !== run.id) { run.members.delete(id); continue; }
-        // Left by another route (town revive, travel, admin): drop the membership, keep them where they are.
-        if (ws.role.scene !== ws.place.scene) leave(ws, false);
+        // Logged out (login() relocates) or back in town after a reconnect: the membership holds the
+        // copy open for rejoinGraceSecs so the player can walk back in through the NPC.
+        if (!ws || ws.place?.run !== run.id) {
+          if (!run.away.has(id)) run.away.set(id, t);
+          if (t - run.away.get(id) >= grace) { run.members.delete(id); run.away.delete(id); }
+          continue;
+        }
+        run.away.delete(id);
+        // Left by another route (town revive, travel, admin): keep them where they are, and keep the
+        // membership for the same grace period.
+        if (ws.role.scene !== ws.place.scene) { leave(ws, false); run.members.add(id); run.away.set(id, t); }
       }
       if (!run.members.size) destroy(run);
       else if (t >= run.start + run.life) { for (const ws of inside(run)) leave(ws, true, 'Hết thời gian phó bản.'); destroy(run); }

@@ -9,6 +9,8 @@ class SkillRuntime {
     const role=target.peer?.role || {};
     if(id===52003 && this.effects.has(target,90001))return false;
     if([58004,58006].includes(id)&&level(role,58008)&&roll(.05,this.random))return false;
+    // Chân Long Hộ Thể: immune to Đạn Chỉ Thần Thông (58004), as its description says.
+    if(id===58004&&require('../gameplay/meridian.cjs').immuneToDanChi(role))return false;
     const status=id===53010?1:id===58006?5:0;
     const duration=extra.duration ?? p.duration_ms;
     this.effects.apply(target,{id,icon:d.icon,name:d.name,desc:d.desc,status,duration,kind:rule.effect,...extra});

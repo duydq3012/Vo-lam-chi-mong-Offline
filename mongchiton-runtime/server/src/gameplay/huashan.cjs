@@ -27,6 +27,7 @@ const LOCK_GRACE = data.interactMs;               // the lock bar hides itself a
 // are not in the client. Everything here is sampled local balance, flagged the same way as the EXP and
 // respawn formulas elsewhere, and overridable through `options`.
 const balance = {...data.balance};
+const KILL_REPEAT_MS = 300000;   // LOCAL: one scoring kill per killer/victim pair every 5 minutes
 // ------------------------------------------------------------------------------------
 
 // The schedule is captured: "Cấp 60 trở lên, 21:00-22:00 thứ Hai và thứ Năm hàng tuần"
@@ -211,7 +212,8 @@ module.exports = ({send,clients,roles,save,world,transfer=()=>false,guildOf,earn
   // The cross-server roster collapses to the single local one, so S2620 always offers exactly one line.
   function open() {
     session = {line:1,until:closesAt(now()),began:now(),inside:new Set(),home:new Map(),
-      joined:new Map(),paid:new Map(),held:new Map(),ground:new Map(),pulls:new Map(),shown:0,fired:new Map()};
+      joined:new Map(),paid:new Map(),held:new Map(),ground:new Map(),pulls:new Map(),shown:0,fired:new Map(),
+      killed:new Map()};
     for (const s of swords) spawn(s);
   }
   function close() {
@@ -335,8 +337,11 @@ module.exports = ({send,clients,roles,save,world,transfer=()=>false,guildOf,earn
     for (const peer of session.inside) {
       if (peer === ws || !online(peer)) continue;
       if (cheb(peer.role.x,peer.role.y,tx,ty) > c.scope) continue;
+      if (peer.role.combat?.hp === 0) continue;          // already down: no second death
       const amount = Math.max(1,Math.floor(hpMax(peer)*c.damage/100));
-      const died = hurt ? hurt(ws,peer,amount) : false;
+      // hurt(victim, amount, shooter), the same order as arena's dep. A hurt that returns nothing still
+      // reports the kill through the victim's HP reaching 0.
+      const died = hurt ? (hurt(peer,amount,ws) === true || peer.role.combat?.hp === 0) : false;
       hits.push(peer.role.name);
       if (died) dead.push(peer.role.name);
     }
@@ -478,9 +483,16 @@ module.exports = ({send,clients,roles,save,world,transfer=()=>false,guildOf,earn
     kill(killer,victim) {
       if (!session || !inside(killer) || !inside(victim) || killer === victim) return false;
       const a = st(killer.role);
-      // Captured: "Đánh bại người chơi khác được điểm Danh vọng" (hslk.json rules canvas).
-      a.score += cfg.killScore;
-      pay(killer.role,{exp:0,prestige:cfg.killPrestige});
+      // LOCAL: the same killer scores off the same victim at most once per killRepeatMs, so two players
+      // trading deaths cannot farm score and danh vọng. The sword still drops on every kill.
+      const pair = killer.role.id+':'+victim.role.id,last = session.killed.get(pair);
+      const repeatMs = cfg.killRepeatMs ?? KILL_REPEAT_MS;
+      if (last === undefined || now()-last >= repeatMs) {
+        session.killed.set(pair,now());
+        // Captured: "Đánh bại người chơi khác được điểm Danh vọng" (hslk.json rules canvas).
+        a.score += cfg.killScore;
+        pay(killer.role,{exp:0,prestige:cfg.killPrestige});
+      }
       const held = swordHeldBy(victim);
       if (held) {
         drop(held,victim.role.x,victim.role.y);

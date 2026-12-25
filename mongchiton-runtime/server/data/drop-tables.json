@@ -42,7 +42,7 @@
       "pools": [
         {
           "category": "drug",
-          "chance": 0.04,
+          "chance": 0.02,
           "bossChance": 0.5,
           "bossRolls": 1,
           "quality": 1,
@@ -70,7 +70,7 @@
         },
         {
           "category": "material",
-          "chance": 0.03,
+          "chance": 0.02,
           "bossChance": 0.5,
           "bossRolls": 1,
           "quality": 1,
@@ -120,7 +120,7 @@
       "pools": [
         {
           "category": "drug",
-          "chance": 0.04,
+          "chance": 0.02,
           "bossChance": 0.5,
           "bossRolls": 1,
           "quality": 1,
@@ -147,7 +147,7 @@
         },
         {
           "category": "material",
-          "chance": 0.03,
+          "chance": 0.02,
           "bossChance": 0.5,
           "bossRolls": 1,
           "quality": 1,
@@ -215,7 +215,7 @@
       "pools": [
         {
           "category": "drug",
-          "chance": 0.04,
+          "chance": 0.02,
           "bossChance": 0.5,
           "bossRolls": 1,
           "quality": 1,
@@ -242,7 +242,7 @@
         },
         {
           "category": "material",
-          "chance": 0.03,
+          "chance": 0.02,
           "bossChance": 0.5,
           "bossRolls": 1,
           "quality": 1,
@@ -302,7 +302,7 @@
       "pools": [
         {
           "category": "drug",
-          "chance": 0.04,
+          "chance": 0.02,
           "bossChance": 0.5,
           "bossRolls": 1,
           "quality": 1,
@@ -329,7 +329,7 @@
         },
         {
           "category": "material",
-          "chance": 0.03,
+          "chance": 0.02,
           "bossChance": 0.5,
           "bossRolls": 1,
           "quality": 1,

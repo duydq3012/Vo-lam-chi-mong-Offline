@@ -7,7 +7,7 @@ const create = require("../src/gameplay/feast.cjs");
 const { Writer } = require("../src/network/codec.cjs");
 const rules = require("../data/feast-rules.json");
 
-const { C_GIVE, C_GIFTS, C_INTERACT, C_LIST, C_SKILL, S_LEAD, S_GIFTS, S_VIEW, S_LIST, S_SKILL_CD } = create.packets;
+const { C_HOST, C_GIVE, C_DINE, C_CLAIM, C_GIFTS, C_INTERACT, C_LIST, C_SKILL, S_LEAD, S_GIFTS, S_VIEW, S_LIST, S_SKILL_CD } = create.packets;
 
 class Reader {
   constructor(b) { this.b = b; this.o = 0; }
@@ -113,8 +113,8 @@ test("give then dine grants EXP + chân khí, within the daily cap", () => {
   h.send(C_INTERACT, new Writer().i32(id).i32(-1).bytes()); // open → attending
   assert.equal(readView(h.last(S_VIEW)).gave, false);
   const copper0 = h.role.copper;
-  h.send(C_GIVE, new Writer().u8(3).bytes()); // give a tier-3 lì xì
-  assert.equal(h.role.copper, copper0 - rules.giftCopper["3"], "lì xì deducted");
+  h.send(C_GIVE, new Writer().i32(id).i32(300000).bytes()); // a 300,000 đồng lì xì
+  assert.equal(h.role.copper, copper0 - 300000, "lì xì deducted");
   assert.equal(readView(h.last(S_VIEW)).gave, true, "now may dine");
   // Dine: one serving grants type-3 exp + chân khí.
   h.send(C_INTERACT, new Writer().i32(0).i32(id).bytes());
@@ -134,11 +134,94 @@ test("giving records a claimable red packet for the host couple", () => {
   h.m.host(h.ws, 1);
   const id = [...h.m.banquets.keys()][0];
   h.send(C_INTERACT, new Writer().i32(id).i32(-1).bytes());
-  h.send(C_GIVE, new Writer().u8(1).bytes());
+  h.send(C_GIVE, new Writer().i32(id).i32(80000).bytes());
   h.send(C_GIFTS, new Writer().u8(1).bytes());
   const gifts = readGifts(h.last(S_GIFTS));
   assert.ok(gifts.rows.length >= 1, "a lì xì row");
-  assert.equal(gifts.sum, Math.floor(rules.giftCopper["1"] / 2), "half the lì xì is the couple's share");
+  assert.equal(gifts.sum, 40000, "half the lì xì is the couple's share");
+});
+
+test("C1160 hosts the chosen banquet type and charges only the host", () => {
+  const h = harness();
+  const copper0 = h.role.copper;
+  h.send(C_HOST, new Writer().u8(3).bytes());
+  assert.equal(h.m.banquets.size, 1, "a banquet now exists");
+  assert.equal([...h.m.banquets.values()][0].type, 3);
+  assert.equal(h.role.copper, copper0 - rules.hostCopper["3"], "the hosting fee, not a lì xì");
+  assert.equal(readList(h.last(S_LIST)).rows.length, 1, "the list is pushed");
+  // A second press does not open (or charge for) another banquet.
+  h.send(C_HOST, new Writer().u8(3).bytes());
+  assert.equal(h.m.banquets.size, 1);
+  assert.equal(h.role.copper, copper0 - rules.hostCopper["3"]);
+  // A guest who opened that banquet and presses host is refused, not charged.
+  const guest = harness({ married: false });
+  guest.m.banquets.set(1, { ...[...h.m.banquets.values()][0], guests: new Set() });
+  guest.send(C_INTERACT, new Writer().i32(1).i32(-1).bytes());
+  const g0 = guest.role.copper;
+  guest.send(C_HOST, new Writer().u8(3).bytes());
+  assert.equal(guest.role.copper, g0);
+  assert.match(guest.text(), /phối ngẫu/);
+});
+
+test("C1161 answers the requested page, so the client accepts page 2", () => {
+  const h = harness();
+  const f = create.init(h.role);
+  for (let i = 0; i < 12; i++) f.gifts.push({ id: i + 1, fromName: "K" + i, level: 1, copper: 1000 });
+  h.send(C_GIFTS, new Writer().u8(2).bytes());
+  const g = readGifts(h.last(S_GIFTS));
+  assert.equal(g.page, 2);
+  assert.equal(g.pages, 2);
+  assert.equal(g.rows.length, 4);
+});
+
+test("C1163 gives a free amount of at least the banquet's minimum to the named banquet", () => {
+  const h = harness();
+  h.m.host(h.ws, 2);
+  const id = [...h.m.banquets.keys()][0];
+  const min = create.TYPES.find((t) => t.type === 2).minCopper;
+  const copper0 = h.role.copper;
+  h.send(C_GIVE, new Writer().i32(id).i32(min - 1).bytes());
+  assert.equal(h.role.copper, copper0, "below the minimum is refused");
+  h.send(C_GIVE, new Writer().i32(id).i32(min).bytes());
+  assert.equal(h.role.copper, copper0 - min);
+  assert.equal(readView(h.last(S_VIEW)).gave, true);
+  const poor = harness();
+  poor.m.host(poor.ws, 1);
+  poor.role.copper = 10;
+  poor.send(C_GIVE, new Writer().i32([...poor.m.banquets.keys()][0]).i32(60000).bytes());
+  assert.equal(poor.role.copper, 10);
+  assert.match(poor.text(), /Không đủ đồng/);
+  assert.throws(() => h.send(C_GIVE, Buffer.alloc(1)), /feast packet length/);
+});
+
+test("C1164 dines at the view's table after giving", () => {
+  const h = harness();
+  h.m.host(h.ws, 1);
+  const b = [...h.m.banquets.values()][0];
+  h.send(C_GIVE, new Writer().i32(b.id).i32(60000).bytes());
+  const view = readView(h.last(S_VIEW));
+  h.send(C_DINE, new Writer().i32(view.tableId).bytes());
+  assert.equal(h.role.feast.servings, 1);
+  assert.equal(h.role.exp, rules.dine.expPerServing["1"]);
+});
+
+test("C1165 pays out the unclaimed red packets once", () => {
+  const h = harness({ copper: 0 });
+  const f = create.init(h.role);
+  f.gifts.push({ id: 1, copper: 500, claimed: false }, { id: 2, copper: 700 }, { id: 3, copper: 900, claimed: true });
+  h.send(C_CLAIM, Buffer.alloc(0));
+  assert.equal(h.role.copper, 1200);
+  assert.ok(f.gifts.every((g) => g.claimed));
+  h.send(C_CLAIM, Buffer.alloc(0));
+  assert.equal(h.role.copper, 1200, "nothing paid twice");
+  // The login reminder no longer fires.
+  const before = h.packets.filter((p) => p.id === S_LEAD).length;
+  h.m.login(h.ws);
+  assert.equal(h.packets.filter((p) => p.id === S_LEAD).length, before);
+});
+
+test("inbound sizes match the client's writers", () => {
+  assert.deepEqual(create.packets.sizes, { 1160: 1, 1161: 1, 1162: 8, 1163: 8, 1164: 4, 1165: 0, 1166: 1, 1167: 4 });
 });
 
 test("state survives a save round trip and the login reminder fires on unclaimed gifts", () => {

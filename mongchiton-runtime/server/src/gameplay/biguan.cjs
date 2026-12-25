@@ -15,6 +15,7 @@
 //   S 759 BiguanTip    (server push to flash the panel; not sent by this server)
 // Balance with no captured value is LOCAL, in server/data/biguan-rules.json.
 const rules = require("../../data/biguan-rules.json");
+const itemBuffs = require("./item-buffs.cjs");
 
 const SYSTEM = 4; // x.Biguan, the discriminator byte of the shared Open packet 740
 const C_OPEN = 740; // p.Open
@@ -46,6 +47,25 @@ function seconds(r, now) {
 const expFor = (sec) => Math.floor((sec * EXP_PER_HOUR) / 3600);
 const zhenqiFor = (sec) => Math.floor((sec * ZHENQI_PER_HOUR) / 3600);
 
+// Extra chân khí from a Chân Khí pill (item 1102, "trong vòng 1 giờ"): only the part of the accrual
+// interval [from, to] (ms) that overlaps the pill's effect window earns the bonus factor, so a pill
+// drunk right before claiming boosts at most its own hour, not the whole 12h. The window is
+// [until - duration, until] of the effect the pill left on role.combat.effects.
+function pillZhenqi(r, from, to) {
+  let best = 0;
+  for (const [id, rule] of Object.entries(itemBuffs.rules)) {
+    if (!(rule.zhenqiMult > 1)) continue;
+    const e = r.combat?.effects?.[id];
+    if (!e || !Number.isFinite(e.until)) continue;
+    const start = e.until - (Number(e.duration) || rule.duration);
+    const lo = Math.max(from, start), hi = Math.min(to, e.until);
+    if (hi <= lo) continue;
+    // Strongest pill wins, as in item-buffs.cjs: pills of the same kind never stack.
+    best = Math.max(best, zhenqiFor(Math.floor((hi - lo) / 1000)) * (rule.zhenqiMult - 1));
+  }
+  return best;
+}
+
 // Bag slots only (slot >= 100); worn gear sits below 100 (inventory.cjs / dugu.cjs).
 const bag = (r) => (r.inventory?.slots || []).filter((it) => (it.slot || 0) >= 100);
 const countItem = (r, id) =>
@@ -69,7 +89,6 @@ module.exports = function createBiguan({
   reward, // progression.reward(role, exp, copper) -> levels gained
   onChange = () => {}, // sheet + self + inventory snapshot
   onZhenqi = () => {}, // meridian.qi(ws), the chân khí packet (751)
-  zhenqiMultiplier = () => 1, // Chân Khí x2 buff factor for a role (item-buffs.cjs)
   now = Date.now,
 }) {
   const notice = (ws, text) => send(ws, 112, (w) => w.u8(1).str(text));
@@ -106,8 +125,11 @@ module.exports = function createBiguan({
         return;
       }
     }
+    // The accrual interval: it stops growing at the 12h cap, so it ends at startAt + sec.
+    const from = r.biguan.startAt,
+      to = from + sec * 1000;
     const exp = base.exp * mult,
-      zhenqi = base.zhenqi * mult * zhenqiMultiplier(r);
+      zhenqi = (base.zhenqi + pillZhenqi(r, from, to)) * mult;
     // Cultivation reward goes through the existing paths: exp via progression.reward (handles
     // leveling), chân khí into r.zhenqi.now the way meridian/weapon spend and refill it.
     if (exp > 0) reward(r, exp, 0);
@@ -152,6 +174,9 @@ module.exports = function createBiguan({
     // Request-driven like dck/gl18: nothing is pushed unasked, so a role that never opens the panel
     // stays dormant. Exposed for the admin refresh / tests, but not wired into app.cjs's login push.
     login: (ws) => state(ws),
+    // Trợ Chiến "tự nhận thưởng Bế Quan": claim once the 12h cap is reached, so nothing accrues in vain.
+    full: (r) => seconds(r, now()) >= MAX_SECONDS && MAX_SECONDS > 0,
+    hasDouble: (r) => countItem(r, DOUBLE_ITEM) > 0,
   };
 };
 module.exports.init = init;

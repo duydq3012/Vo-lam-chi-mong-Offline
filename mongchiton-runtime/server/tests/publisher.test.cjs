@@ -120,7 +120,7 @@ test('selling to an NPC follows the client: flag bit 1 sells (even at salePrice 
   const priced = [...defs.values()].find(d => (d.flags & 1) && d.salePrice > 0 && d.kind !== 2);
   const locked = [...defs.values()].find(d => d.flags !== undefined && !(d.flags & 1) && d.kind !== 2);
   const role = { scene: 20001, x: npc.x, y: npc.y, copper: 0, inventory: { pages: 1, originalCatalogVersion: 2,
-    slots: [{ slot: 100, id: free.id, count: 3 }, { slot: 101, id: priced.id, count: 2 }, { slot: 102, id: locked.id, count: 1 }] } };
+    slots: [{ slot: 100, id: free.id, count: 3 }, { slot: 101, id: priced.id, count: 2, bind: true }, { slot: 102, id: locked.id, count: 1 }] } };
   const { call, packets, openGoods } = invWithShops(role);
   openGoods(1030);
   const sell = (id, slot, n) => { packets.length = 0; call(268, w => w.i32(1030).i32(id).i32(n).i16(slot)); };

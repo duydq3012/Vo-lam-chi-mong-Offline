@@ -32,7 +32,8 @@ test('two players trade over the wire; a disconnect cancels the next one', { tim
     };
     const a = await join('tradea'), b = await join('tradeb');
     const summary = bodyOf(a.last(2420));
-    assert.deepEqual([summary.readUInt16BE(0), summary.readUInt16BE(2), summary.readUInt16BE(4)], [0, 0, 0]);
+    // A new character's only mail is the quà tân thủ gift (welfare.json newbie, level 1).
+    assert.deepEqual([summary.readUInt16BE(0), summary.readUInt16BE(2), summary.readUInt16BE(4)], [1, 1, 1]);
 
     a.ws.send(trade(1, i32(b.role.id)));
     const invite = bodyOf(await until(() => b.last(871), 'invite'));

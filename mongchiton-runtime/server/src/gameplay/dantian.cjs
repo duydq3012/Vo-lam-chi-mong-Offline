@@ -59,6 +59,9 @@ function init(r) {
   r.dantian.learned &= (1 << cfg.top) - 1;
   // Characters that already trained Đan Điền before the quest gate came back keep it.
   if (typeof r.dantian.unlocked !== "boolean") r.dantian.unlocked = r.dantian.level > 0 || r.dantian.learned > 0;
+  // The client counts from 1 (Cấp 1 [Càn] .. Cấp 8 [Khôn]): its page keeps the upgrade button off and
+  // its drawer reads levels[level - 1], so an unlocked Đan Điền below 1 could never be trained.
+  if (r.dantian.unlocked) r.dantian.level = Math.max(1, r.dantian.level);
   return r.dantian;
 }
 // Quest 510 handed in (or found completed at login, once): opens Đan Điền. questDone marks it handled,
@@ -68,6 +71,7 @@ function questReward(r) {
   if (d.questDone) return false;
   d.questDone = true;
   d.unlocked = true;
+  d.level = Math.max(1, d.level);
   return true;
 }
 
@@ -98,7 +102,24 @@ function tiers(r) {
   return out;
 }
 
-const learned = (d, i) => (d.learned & (1 << i)) !== 0;
+// The tiers() bonus that applies to one skill, picked by the skill's tab the same way the panel
+// groups them. Reads without init() so it never adds Đan Điền state to a role (or a monster stand-in).
+function skillBonus(r, skillId) {
+  const d = r?.dantian;
+  if (!d) return 0;
+  const field = schoolSkills.includes(skillId)
+    ? "school"
+    : gangsterSkills.includes(skillId)
+      ? "gangster"
+      : otherSkills.includes(skillId)
+        ? "others"
+        : null;
+  if (!field) return 0;
+  const level = Math.max(0, Math.min(cfg.top, d.level | 0));
+  return cfg.levels.slice(0, level).reduce((n, row) => n + (row[field] | 0), 0);
+}
+
+const learned =(d, i) => (d.learned & (1 << i)) !== 0;
 
 module.exports = function createDantian({
   send,
@@ -229,10 +250,13 @@ module.exports = function createDantian({
       return refuse(ws, ACT.Upgrade, "Cấp Đan Điền đã đạt cấp cao nhất, không cần nâng cấp tiếp"); // [1754]
     if ((r.level || 0) < cfg.minLevel) // LOCAL text
       return refuse(ws, ACT.Upgrade, "Cần đạt cấp " + cfg.minLevel + " mới tu luyện được Đan Điền.");
-    const row = cfg.levels[d.level];
+    // The drawer prices the next upgrade from the current level's row (levels[level - 1]).
+    const row = cfg.levels[Math.max(1, d.level) - 1];
     const error = consume(r, [[row.itemId, row.itemCount]]);
     if (error) return refuse(ws, ACT.Upgrade, error);
-    d.nextActionAt = now() + 500;
+    // Shorter than the client's auto-upgrade cadence (it retries 400 ms after a failed roll and stops
+    // on a Refused result), so "Tự động đột phá" keeps going.
+    d.nextActionAt = now() + 300;
     const chance = Math.min(
       10000,
       row.rate + Math.floor((d.lucky * (10000 - row.rate)) / row.luckyMax),
@@ -329,6 +353,7 @@ module.exports.QUEST = QUEST;
 module.exports.LOCKED_TEXT = LOCKED_TEXT;
 module.exports.add = add;
 module.exports.tiers = tiers;
+module.exports.skillBonus = skillBonus;
 module.exports.learnable = learnable;
 module.exports.groups = { schoolSkills, gangsterSkills, otherSkills };
 module.exports.packets = {

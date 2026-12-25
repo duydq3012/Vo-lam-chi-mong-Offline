@@ -137,7 +137,7 @@ const act = (op, value = 0) => new Writer().u8(op).i32(value).bytes();
 const open = (system) => new Writer().u8(system).u32(0).bytes();
 
 function harness(opts = {}) {
-  const { level = 0, lucky = 0, learnedMask = 0, slots = [], rolls = [], charLevel = 70, clock = [0], unlocked = true, tasks, ...rest } = opts;
+  const { level = 1, lucky = 0, learnedMask = 0, slots = [], rolls = [], charLevel = 70, clock = [0], unlocked = true, tasks, ...rest } = opts;
   const packets = [];
   let saves = 0,
     changes = 0;
@@ -269,11 +269,37 @@ test("the page stays locked until Trưởng Lão's quest 510 is handed in", () =
   assert.equal(create.QUEST, 510);
   s = h.state();
   assert.equal(s.unlocked, true);
-  assert.equal(s.level, 0);
-  assert.equal(s.party, 0); // swirls hidden until the first level
+  // The client counts from Cấp 1: opening the page puts the role on level 1, so its upgrade button
+  // (enabled only when max(1, level) === level) and drawer (levels[level - 1]) work.
+  assert.equal(s.level, 1);
+  assert.equal(s.party, h.role.party);
   assert.equal(h.m.questDone(h.ws, create.QUEST), false, "rewarded once");
   assert.equal(h.m.handle(h.ws, C_ACT, act(ACT.Upgrade)), true);
-  assert.equal(h.d.level, 1);
+  assert.equal(h.d.level, 2);
+});
+
+test("an unlocked Đan Điền never sits below level 1; a locked one stays at 0", () => {
+  const legacy = { dantian: { level: 0, lucky: 0, learned: 0, unlocked: true } };
+  assert.equal(create.init(legacy).level, 1);
+  const locked = { dantian: { level: 0, lucky: 0, learned: 0, unlocked: false } };
+  assert.equal(create.init(locked).level, 0);
+});
+
+test("upgrading from level L charges and rolls the drawer's row levels[L - 1]", () => {
+  const row = cfg.levels[1];
+  // Rolls on either side of levels[1].rate; levels[2].rate is lower, so the success case tells them apart.
+  const h = harness({ level: 2, slots: [{ slot: 100, id: MAT, count: 999 }], rolls: [(row.rate - 1) / 10000] });
+  h.m.handle(h.ws, C_ACT, act(ACT.Upgrade));
+  assert.equal(h.count(MAT), 999 - row.itemCount);
+  assert.equal(h.d.level, 3, "a roll under levels[1].rate succeeds");
+  const miss = harness({ level: 2, slots: [{ slot: 100, id: MAT, count: 999 }], rolls: [(row.rate + 1) / 10000] });
+  miss.m.handle(miss.ws, C_ACT, act(ACT.Upgrade));
+  assert.equal(miss.d.level, 2, "a roll over levels[1].rate fails");
+  assert.equal(miss.count(MAT), 999 - row.itemCount);
+  // The bar the drawer shows (levels[L - 1].luckyMax) is the one that guarantees the upgrade.
+  const full = harness({ level: 2, lucky: row.luckyMax, slots: [{ slot: 100, id: MAT, count: 999 }], rolls: [0.9999999] });
+  full.m.handle(full.ws, C_ACT, act(ACT.Upgrade));
+  assert.equal(full.d.level, 3);
 });
 
 test("a 510 completed before the gate came back opens Đan Điền at login; trained ones stay open", () => {
@@ -303,10 +329,10 @@ test("C 740 for another system is not consumed, C 742 with a bad length throws",
 test("upgrade spends the material, raises the level and shows the qi swirl", () => {
   const h = harness({ slots: [{ slot: 100, id: MAT, count: 50 }], rolls: [0] });
   assert.equal(h.m.handle(h.ws, C_ACT, act(ACT.Upgrade)), true);
-  assert.equal(h.d.level, 1);
+  assert.equal(h.d.level, 2);
   assert.equal(h.d.lucky, 0);
   assert.equal(h.count(MAT), 50 - cfg.levels[0].itemCount);
-  assert.deepEqual(h.result(), { system: SYSTEM, act: ACT.Upgrade, status: STATUS.OK, a: 1, b: 0 });
+  assert.deepEqual(h.result(), { system: SYSTEM, act: ACT.Upgrade, status: STATUS.OK, a: 2, b: 0 });
   assert.equal(h.state().party, h.role.party);
   assert.equal(h.saves(), 1);
   assert.equal(h.changes(), 1);
@@ -315,7 +341,7 @@ test("upgrade spends the material, raises the level and shows the qi swirl", () 
 test("a failed upgrade still spends the material and banks chúc phúc", () => {
   const h = harness({ slots: [{ slot: 100, id: MAT, count: 50 }], rolls: [0.99] });
   h.m.handle(h.ws, C_ACT, act(ACT.Upgrade));
-  assert.equal(h.d.level, 0);
+  assert.equal(h.d.level, 1);
   assert.equal(h.d.lucky, cfg.luckyPerFail);
   assert.equal(h.count(MAT), 50 - cfg.levels[0].itemCount);
   assert.equal(h.result().status, STATUS.Fail);
@@ -328,7 +354,7 @@ test("a full chúc phúc bar guarantees the upgrade even on the worst roll", () 
     rolls: [0.9999999],
   });
   h.m.handle(h.ws, C_ACT, act(ACT.Upgrade));
-  assert.equal(h.d.level, 1);
+  assert.equal(h.d.level, 2);
   assert.equal(h.d.lucky, 0);
 });
 
@@ -341,10 +367,10 @@ test("chúc phúc lifts the success rate between the floor and a certainty", () 
   const roll = (row.rate + chance) / 2 / 10000;
   const banked = harness({ lucky: half, slots: [{ slot: 100, id: MAT, count: 50 }], rolls: [roll] });
   banked.m.handle(banked.ws, C_ACT, act(ACT.Upgrade));
-  assert.equal(banked.d.level, 1);
+  assert.equal(banked.d.level, 2);
   const bare = harness({ slots: [{ slot: 100, id: MAT, count: 50 }], rolls: [roll] });
   bare.m.handle(bare.ws, C_ACT, act(ACT.Upgrade));
-  assert.equal(bare.d.level, 0);
+  assert.equal(bare.d.level, 1);
 });
 
 test("costs rise and rates fall across the eight levels", () => {
@@ -361,7 +387,7 @@ test("upgrade is refused without materials, past the top, and below the level ga
   broke.m.handle(broke.ws, C_ACT, act(ACT.Upgrade));
   assert.equal(broke.result().status, STATUS.Refused);
   assert.equal(broke.text(), "Số lượng [Bích Linh Đơn] của bạn không đủ", "notice-table [68]");
-  assert.equal(broke.d.level, 0);
+  assert.equal(broke.d.level, 1);
 
   const maxed = harness({ level: cfg.top, slots: [{ slot: 100, id: MAT, count: 9999 }] });
   maxed.m.handle(maxed.ws, C_ACT, act(ACT.Upgrade));
@@ -374,17 +400,31 @@ test("upgrade is refused without materials, past the top, and below the level ga
   assert.equal(young.count(MAT), 9999);
 });
 
-test("a second action inside the 500 ms window is refused", () => {
+test("a second action inside the throttle window is refused", () => {
   const clock = [1000];
   const h = harness({ clock, slots: [{ slot: 100, id: MAT, count: 999 }], rolls: [0, 0] });
   h.m.handle(h.ws, C_ACT, act(ACT.Upgrade));
-  assert.equal(h.d.level, 1);
+  assert.equal(h.d.level, 2);
   h.m.handle(h.ws, C_ACT, act(ACT.Upgrade));
   assert.equal(h.text(), "", "the throttle has no original text: result packet only");
   assert.equal(h.result().status, STATUS.Refused);
-  assert.equal(h.d.level, 1);
-  clock[0] += 500;
+  assert.equal(h.d.level, 2);
+  clock[0] += 300;
   h.m.handle(h.ws, C_ACT, act(ACT.Upgrade));
+  assert.equal(h.d.level, 3);
+});
+
+test("the client's auto-upgrade retry, 400 ms after a failed roll, is not throttled", () => {
+  const clock = [1000];
+  const h = harness({ clock, slots: [{ slot: 100, id: MAT, count: 999 }], rolls: [0.99, 0.99, 0] });
+  h.m.handle(h.ws, C_ACT, act(ACT.Upgrade));
+  assert.equal(h.result().status, STATUS.Fail);
+  clock[0] += 400;
+  h.m.handle(h.ws, C_ACT, act(ACT.Upgrade));
+  assert.equal(h.result().status, STATUS.Fail, "a Refused result would stop the client's auto loop");
+  clock[0] += 400;
+  h.m.handle(h.ws, C_ACT, act(ACT.Upgrade));
+  assert.equal(h.result().status, STATUS.OK);
   assert.equal(h.d.level, 2);
 });
 
@@ -459,6 +499,20 @@ test("tiers() is the cumulative +N tầng bonus and is never part of add()", () 
   assert.equal(top.gangster, cfg.levels.reduce((n, r) => n + r.gangster, 0));
   assert.equal(top.others, cfg.levels.reduce((n, r) => n + r.others, 0));
   assert.ok(top.school > 0);
+});
+
+test("skillBonus() gives a skill the tiers() field of its own group, without touching the role", () => {
+  const r = { dantian: { level: cfg.top } },
+    t = create.tiers({ dantian: { level: cfg.top } });
+  const { schoolSkills, gangsterSkills, otherSkills } = create.groups;
+  assert.equal(create.skillBonus(r, schoolSkills[0]), t.school);
+  assert.equal(create.skillBonus(r, gangsterSkills[0]), t.gangster);
+  if (otherSkills.length) assert.equal(create.skillBonus(r, otherSkills[0]), t.others);
+  assert.equal(create.skillBonus(r, 58001), 0, "Đan Điền's own võ học are in no group");
+  assert.equal(create.skillBonus({ dantian: { level: 0 } }, schoolSkills[0]), 0);
+  const bare = {};
+  assert.equal(create.skillBonus(bare, schoolSkills[0]), 0);
+  assert.deepEqual(bare, {});
 });
 
 test("init clamps a corrupt or hand-edited role", () => {

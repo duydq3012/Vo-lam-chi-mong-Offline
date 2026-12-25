@@ -21,8 +21,11 @@ let sessions = new Sessions(config.sessionTtlMs);
 // Portal sessions (32 hex), remembered logins (64 hex, 30 days) and single-use game tickets (2 min).
 let portalSessions = new Sessions(config.sessionTtlMs, 10000, { tokenLength: 32 });
 let rememberTokens = new Sessions(30 * 24 * 3600 * 1000, 50000, { tokenLength: 64 });
-const { newTicket, TICKET_LENGTH } = require("./auth/portal.cjs");
-let tickets = new Sessions(120000, 10000, { tokenLength: TICKET_LENGTH });
+const { newTicket, TICKET_LENGTH, TICKET_RATE } = require("./auth/portal.cjs");
+// Tickets are single-use and short-lived: when the store is full the oldest one gives way, so
+// nobody can lock everyone else out by minting them.
+let tickets = new Sessions(120000, 10000, { tokenLength: TICKET_LENGTH, evictOldest: true });
+const ticketLimiter = new (require("./auth/limiter.cjs").Limiter)(TICKET_RATE);
 let portal;
 const registerPage = path.join(__dirname, "../public/dang-ky.html");
 // The original portal's "Đăng ký" button points at the publisher's site; serve ours instead. The
@@ -107,6 +110,12 @@ const checkpoint = new Checkpoint(store, () => db, {
   onError: (error) => { console.error("checkpoint", error.code || "failed"); },
 });
 function save() { checkpoint.dirty(); }
+// The client derives a character's sex from its sect and never sends it: Cổ Mộ (3) and Đào Hoa (4)
+// use headSet 3, whose heads are the female ones (chunk-DIDV7LM4.js `k`, chunk-AW75MBJ3.js `p`).
+const FEMALE_PARTIES = new Set([3, 4]);
+const sexOfParty = (party) => (FEMALE_PARTIES.has(Number(party)) ? 1 : 0);
+const { HEAD_MIN, HEAD_MAX } = require("./admin/actions.cjs");
+const ROLE_SLOTS = 4;
 // The one place a character is born, shared by /api/role/create and the admin panel.
 function createRole({ account, name, party, head, sex }) {
   const role = {
@@ -114,7 +123,7 @@ function createRole({ account, name, party, head, sex }) {
     name: String(name || "Thiếu Hiệp").slice(0, 24),
     party: party || 1,
     head: head || 10,
-    sex: sex || 0,
+    sex: sex ?? sexOfParty(party || 1),
     body: 158,
     level: 1,
     scene: 20001,
@@ -122,8 +131,20 @@ function createRole({ account, name, party, head, sex }) {
     y: 92,
     account: account || "local",
   };
+  if (FEMALE_PARTIES.has(Number(role.party))) role.sexFromParty = true;
   db.roles.push(role);
   return role;
+}
+// Characters created before /api/role/create derived the sex were all saved as male. Fix each
+// Cổ Mộ / Đào Hoa character once; the marker keeps a later admin edit of the sex from being undone.
+function fixFemaleSects(roles) {
+  let changed = 0;
+  for (const r of roles) {
+    if (!FEMALE_PARTIES.has(Number(r.party)) || r.sexFromParty) continue;
+    if (!r.sex) { r.sex = 1; changed++; }
+    r.sexFromParty = true;
+  }
+  return changed;
 }
 function removeRole(role) {
   db.roles = db.roles.filter((r) => r !== role);
@@ -267,8 +288,12 @@ const server = http.createServer(async (req, res) => {
       if (p.endsWith("/servers"))
         return json({ ok: true, servers: [sv], last: 1000 });
       if (!a && !p.endsWith("/random-name")) return json({ ok: false, error: "session" }, 401);
-      if (p.endsWith("/ticket"))
-        { const ticket = newTicket(); await tickets.set(ticket, a); return json({ ok: true, ticket, server: sv }); }
+      if (p.endsWith("/ticket")) {
+        const wait = ticketLimiter.blocked(a);
+        if (wait) { res.setHeader("Retry-After", String(wait)); return json({ ok: false, error: "Bạn thao tác quá nhanh, hãy thử lại sau." }, 429); }
+        ticketLimiter.hit(a);
+        const ticket = newTicket(); await tickets.set(ticket, a); return json({ ok: true, ticket, server: sv });
+      }
       if (p.endsWith("/role/list"))
         return json({
           ok: true,
@@ -277,9 +302,33 @@ const server = http.createServer(async (req, res) => {
       if (p.endsWith("/random-name"))
         return json({ ok: true, name: "Thiếu Hiệp" + db.next });
       if (p.endsWith("/role/create")) {
-        const role = createRole({ account: a || "local", name: b.name, party: b.party, head: b.head, sex: b.sex });
+        // Friends, guild applications and whispers find a character by name, so names stay unique
+        // (case-insensitive, the same rule as the admin panel's create).
+        const name = typeof b.name === "string" ? b.name.normalize("NFC").trim() : "";
+        if (!name || name.length > 24 || [...name].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))
+          return json({ ok: false, error: "Tên nhân vật cần 1–24 ký tự và không chứa ký tự đặc biệt." });
+        const lower = name.toLowerCase();
+        if (db.roles.some((r) => String(r.name).toLowerCase() === lower))
+          return json({ ok: false, error: "Tên nhân vật đã có người dùng." });
+        // Same ranges as the admin panel's create; a missing value takes createRole's default (the
+        // client's benchmark path sends party 0 and no head).
+        const party = b.party || 1, head = b.head ?? HEAD_MIN;
+        if (!Number.isInteger(party) || party < 1 || party > 4 || !Number.isInteger(head) || head < HEAD_MIN || head > HEAD_MAX)
+          return json({ ok: false, error: "Môn phái hoặc kiểu đầu không hợp lệ." });
+        // The role list holds at most 4 characters (chunk-4MXPQOSL.js `nn = 4`).
+        if (db.roles.filter((r) => r.account === (a || "local")).length >= ROLE_SLOTS)
+          return json({ ok: false, error: "Danh sách nhân vật đã đầy." });
+        const role = createRole({ account: a || "local", name, party, head });
         save();
-        await checkpoint.flush();
+        // A character that could not be saved is not handed out: the client would enter with it and
+        // lose it at the next restart, and a retry would create a second one.
+        try { await checkpoint.flush(); }
+        catch (error) {
+          removeRole(role);
+          save();
+          console.error("role create save", error.code || error.message);
+          return json({ ok: false, error: "Không lưu được nhân vật, hãy thử lại sau." });
+        }
         return json({
           ok: true,
           role,
@@ -435,23 +484,33 @@ function landingPoint(sceneId) {
   }
   return null;
 }
+// Scene entry levels from the captured world table. The client greys out gates and maps below
+// levelLimit ("cần cấp N", main.js) and its route planner refuses them (`xa`, reason "level").
+const sceneMeta = new Map(require(path.join(ROOT, "resolved-data/world.json")).scenes.map((s) => [s.id, s]));
+// The level a role still needs to enter a scene, or 0 when it may.
+function levelNeeded(r, sceneId) {
+  const need = sceneMeta.get(sceneId)?.levelLimit || 0;
+  return (r.level || 1) < need ? need : 0;
+}
 function transferScene(ws,sceneId) {
   if(gameplay.effects.blocked(ws.entity)||gameplay.jump.flying(ws))return false;
   const point=landingPoint(sceneId);
   if(!point)return false;
   gameplay.meditation.stop(ws);gameplay.auto.stop(ws);gameplay.jump.stop(ws);
-  world.remove(ws.entity);ws.entity=null;ws.itemShop=null;
+  // No entity between S102 and C2 (a scene still loading): nothing to remove from the world.
+  if(ws.entity)world.remove(ws.entity);ws.entity=null;ws.itemShop=null;
   Object.assign(ws.role,{scene:sceneId,...point});enter(ws);return true;
 }
 const titles = require("./gameplay/titles.cjs")({send,roles:()=>db.roles,clients,save});
 const titleTimer=setInterval(()=>titles.sync(),2000);titleTimer.unref();
 const ranking = require("./gameplay/ranking.cjs")({send, roles:()=>db.roles, clients, writeItem:gameplay.inventory.writeItem, power:r=>gameplay.power(r)});
 const appearance=require("./gameplay/appearance.cjs");
+const chatSettings = require("./gameplay/settings.cjs");
 let accounts;
 const admin = require("./admin/http.cjs")({
   token: config.adminToken, allowRemote: config.adminRemote, local: config.adminLocal,
   roles: () => db.roles, save, flush: () => checkpoint.flush(), scenes,
-  init: r => gameplay.init(r), grant: (r, id, count) => gameplay.inventory.grant(r, id, count),
+  init: r => gameplay.init(r), grant: (r, id, count) => gameplay.inventory.grant(r, id, count, false),
   online: r => { const ws = owners.get(r.id); return ws?.readyState === 1 ? ws : null; },
   // Same packets the game sends after a purchase or an equipment change.
   // Re-push every piece of state the client holds, so an admin edit lands in a running game instead
@@ -478,7 +537,12 @@ const admin = require("./admin/http.cjs")({
     else send(ws, 116, look);
   },
   notice: (ws, text) => send(ws, 112, w => w.u8(1).str(text)),
-  kick: ws => ws.close(4000, "Admin update"),
+  // A bare close makes the client log back in on its own (wanted after an edit). A locked account
+  // gets S114 first, so the client stops and shows why instead of reconnecting.
+  kick: ws => lockedAccount(ws.role?.account).catch(() => false).then(locked => {
+    if (locked) send(ws, 114, w => w.str(KICK.locked));
+    ws.close(4000, "Admin update");
+  }),
   transfer: transferScene, landing: landingPoint, accounts: () => accounts,
   createRole, removeRole,
 });
@@ -553,10 +617,53 @@ const KICK = {
   expired: "Phiên đăng nhập hết hạn, hãy đăng nhập lại",
   inUse: "Tài khoản đang được dùng ở nơi khác",
   replaced: "Bạn đăng nhập ở nơi khác, bị ngắt kết nối với server.",
+  // Not in that list, but the client also stops for any text matching /bị (khóa|khoá)/ (chunk-NP2TEURA.js
+  // `U`, checked in chunk-QZCL2KT6.js `soft`). Same text as the portal's refusal.
+  locked: "Tài khoản đã bị khóa. Hãy liên hệ quản trị viên.",
 };
+async function lockedAccount(account) {
+  if (!accounts || typeof account !== "string") return false;
+  return !!(await accounts.get(account.toLowerCase()))?.lockedAt;
+}
 function kick(ws, text, reason) {
   send(ws, 114, w => w.str(text));
   ws.close(1008, reason);
+}
+// Chat channel ids of the client's chat window (chunk-QZICKGDA.js `J`).
+const CHANNEL = Object.freeze({ near: 0, world: 1, whisper: 2, team: 3, guild: 4, horn: 6 });
+// S400 (u8 channel, u8 flags, u32 fromId, str fromName, u32 toId, str toName, str text). A whisper
+// goes to both ends with the same body: the client shows "Bạn > toName" or "fromName > Bạn".
+function routeChat(ws, channel, targetName, text) {
+  const r = ws.role;
+  if (!text) return;
+  const notice = (message) => send(ws, 112, (w) => w.u8(1).str(message));
+  const deliver = (peers, to) => {
+    for (const peer of peers)
+      send(peer, 400, (w) =>
+        w.u8(channel).u8(0).u32(r.id).str(r.name).u32(to?.id || 0).str(to?.name || "").str(text),
+      );
+  };
+  const online = [...clients].filter((peer) => peer.role);
+  if (channel === CHANNEL.whisper) {
+    const target = online.find((peer) => peer.role.name === targetName);
+    if (!target) return notice("Người chơi này hiện không trực tuyến.");
+    if (target === ws) return notice("Không thể nhắn mật cho chính mình.");
+    if (chatSettings.refuses(target.role, chatSettings.REFUSE.whisper))
+      return notice("Người chơi này đã từ chối nhận tin nhắn mật.");
+    deliver([ws, target], target.role);
+  } else if (channel === CHANNEL.team) {
+    if (!gameplay.social.team(ws)) return notice("Bạn chưa ở trong tổ đội.");
+    const ids = new Set(gameplay.social.members(ws));
+    deliver(online.filter((peer) => ids.has(peer.role.id)));
+  } else if (channel === CHANNEL.guild) {
+    // A guild record is stored on one of its members' roles (guild.cjs).
+    const guild = db.roles.map((role) => role.guildData).find((g) => g?.members.some((m) => m.id === r.id));
+    if (!guild) return notice("Bạn chưa gia nhập bang hội.");
+    const ids = new Set(guild.members.map((m) => m.id));
+    deliver(online.filter((peer) => ids.has(peer.role.id)));
+  } else if (channel === CHANNEL.horn) {
+    deliver(online);
+  }
 }
 const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 65536 });
 wss.on("connection", (ws) => {
@@ -603,6 +710,9 @@ wss.on("connection", (ws) => {
           const expires = await sessions.expiresAt(token);
           if (ws.readyState !== 1) return;
           if (expires <= Date.now()) { kick(ws, KICK.expired, "Session expired"); return; }
+          // An admin lock also ends game sessions issued before it, including the client's auto-reconnect.
+          if (await lockedAccount(r.account)) { kick(ws, KICK.locked, "Account locked"); return; }
+          if (ws.readyState !== 1) return;
           if (ws.role) { kick(ws, KICK.inUse, "Role already connected"); return; }
           // The same role logged in again (a second tab, or a reconnect while the old socket is
           // half-open): the newest login wins. The old one is told why (its client then stops
@@ -634,6 +744,15 @@ wss.on("connection", (ws) => {
         let r = ws.role;
         if (!r) { kick(ws, KICK.noLogin, "Login required"); return; }
         if (Date.now() >= ws.sessionExpires) { kick(ws, KICK.expired, "Session expired"); return; }
+        // C9 LeaveGame (u8 1 "Đổi nhân vật" / 2 "Đăng xuất", main.js settings `a4`): the client waits for
+        // S119 (u8 1 = allowed) and then closes the socket itself, which runs detach().
+        if (id === 9) {
+          if (b.length !== 1) throw Error("packet length");
+          save();
+          checkpoint.flush().catch((error) => console.error("leave save", error.code || "failed"));
+          send(ws, 119, (w) => w.u8(1));
+          continue;
+        }
         // The client may still send movement/portal packets during its predicted
         // flight. Ignore them: S107 would cancel the animation and snap the camera.
         if ([3, 10061, 10051].includes(id) && gameplay.jump.flying(ws)) { gameplay.jump.queueGround(ws,id,b); continue; }
@@ -663,6 +782,16 @@ wss.on("connection", (ws) => {
           }
           if ((r.combat?.hp ?? 1) <= 0) {
             notice("Không thể dịch chuyển khi đã tử vong.");
+            continue;
+          }
+          // Activity floors (arena, battlefield) are entered through their activity, never by flying.
+          if (sceneMeta.get(target)?.isFuben) {
+            notice("Không thể dịch chuyển tới bản đồ này.");
+            continue;
+          }
+          const need = levelNeeded(r, target);
+          if (need) {
+            notice(`Cần đạt cấp ${need} để vào bản đồ này.`);
             continue;
           }
           if (!Number.isFinite(r.wallet?.gold) || r.wallet.gold < 1) {
@@ -717,15 +846,28 @@ wss.on("connection", (ws) => {
           send(ws,116,w=>{w.u32(r.id);appearance.write(w,r)});
           continue;
         }
+        // C4 chat (u8 channel, str text): the client uses it for "Thường" (0) and "Thế giới" (1) only.
+        // Other channel bytes are dropped so a forged packet cannot pose as a system or private line.
         if (id === 4) {
           let channel = b[p++],
             text = str().slice(0, 300);
-          for (const peer of clients)
+          if (channel !== CHANNEL.near && channel !== CHANNEL.world) continue;
+          for (const peer of clients) {
+            if (!peer.role) continue;
             // Same world key, so a private dungeon copy does not hear the shared scene or other copies.
-            if (peer.role?.scene === r.scene && (peer.entity?.place ?? peer.role.scene) === (ws.entity?.place ?? r.scene))
-              send(peer, 108, (w) =>
-                w.u8(channel).u32(r.id).str(r.name).str(text),
-              );
+            if (channel === CHANNEL.near && !(peer.role.scene === r.scene && (peer.entity?.place ?? peer.role.scene) === (ws.entity?.place ?? r.scene))) continue;
+            send(peer, 108, (w) =>
+              w.u8(channel).u32(r.id).str(r.name).str(text),
+            );
+          }
+          continue;
+        }
+        // C390 chat (u8 channel, str target, str text): every other channel of the chat window.
+        // `target` is the whisper recipient's name and empty otherwise.
+        if (id === 390) {
+          const channel = b[p++], target = str().normalize("NFC"), raw = str();
+          if (p !== b.length) throw Error("chat length");
+          routeChat(ws, channel, target, raw.slice(0, 300));
           continue;
         }
         if (id === 3) {
@@ -791,7 +933,9 @@ wss.on("connection", (ws) => {
             t = s.trans?.find(
               (t) => Math.abs(t.x - x) <= 1 && Math.abs(t.y - y) <= 1,
             );
-          if (ws.ready && t && Math.max(Math.abs(r.x - t.x), Math.abs(r.y - t.y)) <= 1 && scenes.has(t.target)) {
+          const need = ws.ready && t ? levelNeeded(r, t.target) : 0;
+          if (need) send(ws, 112, (w) => w.u8(1).str(`Cần đạt cấp ${need} để vào bản đồ này.`));
+          else if (ws.ready && t && Math.max(Math.abs(r.x - t.x), Math.abs(r.y - t.y)) <= 1 && scenes.has(t.target)) {
             let dest = scenes.get(t.target),
               back = dest.trans?.find((t) => t.target === r.scene);
             world.remove(ws.entity);
@@ -824,6 +968,7 @@ async function bootstrap() {
     db = await sqlStore.load();
     checkpoint.write = snapshot => sqlStore.write(snapshot);
   }
+  if (fixFemaleSects(db.roles)) save();
   if (process.env.REDIS_URL) {
     sessions = await require("./cache/redis-sessions.cjs").RedisSessions.connect(process.env.REDIS_URL, config.sessionTtlMs);
     portalSessions = sessions.scope("mct:portal:", config.sessionTtlMs, 32);

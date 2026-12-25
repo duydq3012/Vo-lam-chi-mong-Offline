@@ -2,16 +2,16 @@
   "_comment": "LOCAL balance for the equipment-upgrade systems (Cường hóa / Khảm ngọc / Tẩy luyện / Thiên sinh / Thăng cấp). The original server-side formulas were NOT captured (the client carries only the panel text and the opcode tables; see docs/PROTOCOL-REN-TRANG-BI.md). Every curve below is this server's own, flagged LOCAL exactly like the EXP, respawn and Đồ Đằng engrave rules. Design intent (from the task): difficulty rises with level (more materials, more copper, lower success at higher levels) and the stat gain per level rises too (higher levels give larger bonuses). Success rates are per ten-thousand, the unit the captured weapon.json upgrade rows use. Material and gem item ids are REAL catalog ids; where the exact captured id is absent from the local catalog a substitute is used and named in materialNote.",
 
   "optTypes": {
-    "_comment": "opts / gems carry a 1-byte attribute type. The client's opt reader (chunk-LTSCT4IL) numbers them; types 1-7 are the stats this server models.",
-    "1": "atk", "2": "def", "3": "crit", "4": "dodge", "5": "hp", "6": "mp", "7": "pp"
+    "_comment": "opts / gems carry a 1-byte attribute type, numbered like the client's tooltip table (chunk-JDZN5XQZ rt: attack 1, defence 2, crit 3, dodge 4, hp 7, mp 8, sp 9) and the Tẩy luyện confirm labels. 5 and 6 are not opt types on the client (gem 5 is attack speed), so they are not used.",
+    "1": "atk", "2": "def", "3": "crit", "4": "dodge", "7": "hp", "8": "mp", "9": "pp"
   },
 
   "strengthen": {
-    "_comment": "Cường hóa (op 1, start packet C701). Raises the item's enhancement level, stored in the instance `stars` array (LOCAL: the level is encoded as an array of that many 1-bytes, so a client that counts stars and one that sums them both read the same level). Material = Đá Kim Cương (1001): the client's own strengthen material (main.js strengthen tab `material: Diamond`, text 'Kim Cương'), and the id it sends in C701. Optional Đá May Mắn (1011) crystals raise the success rate (C701 `extra` byte = how many to spend). At/above safeLevel a failure drops one level unless a Hồn Phù (1006) is held (then it is consumed to hold the level). Arrays are indexed by the CURRENT level (0 = unenhanced); index L governs the L -> L+1 attempt.",
+    "_comment": "Cường hóa (op 1, start packet C701). Raises the item's enhancement level, stored in the instance `stars` array (LOCAL: the level is encoded as an array of that many 1-bytes, so a client that counts stars and one that sums them both read the same level). Material = Đá Kim Cương (1001): the client's own strengthen material (main.js strengthen tab `material: Diamond`, text 'Kim Cương'), and the id it sends in C701. Optional Đá May Mắn (1011) crystals raise the success rate (C701 `extra` byte = how many to spend): +3% each, at most 9, the client's own rule (chunk-XO7GRDPU G = 3, g = 9; the panel shows min(rate + crystals x 3, 100)%). luckyBoost is in the same per-ten-thousand unit as rate. At/above safeLevel a failure drops one level; the strengthen tab offers no Hồn Phù choice (that is the engrave tab's opt-in extra), so none is spent here. Arrays are indexed by the CURRENT level (0 = unenhanced); index L governs the L -> L+1 attempt. S720 sends rate / 100 because the client reads it as a percent.",
     "op": 1, "infoPacket": 700, "startPacket": 701, "maxLevel": 15,
     "material": 1001, "materialName": "Đá Kim Cương",
-    "luckyItem": 1011, "luckyName": "Đá May Mắn", "luckyBoost": 500, "luckyMax": 10,
-    "protectItem": 1006, "protectName": "Hồn Phù", "safeLevel": 6,
+    "luckyItem": 1011, "luckyName": "Đá May Mắn", "luckyBoost": 300, "luckyMax": 9,
+    "safeLevel": 6,
     "rate":          [10000, 9500, 9000, 8200, 7400, 6500, 5600, 4700, 3800, 3000, 2300, 1700, 1200, 800, 500],
     "copper":        [2000, 5000, 10000, 18000, 30000, 48000, 74000, 110000, 160000, 230000, 330000, 470000, 660000, 920000, 1300000],
     "materialCount": [1, 1, 2, 2, 3, 4, 5, 6, 8, 10, 12, 15, 18, 22, 27],
@@ -27,10 +27,10 @@
     "materialNote": "thay cho Tẩy Luyện Thạch (x.Wash 1002) không có trong catalog local",
     "copper": 50000, "materialCount": 1,
     "lines": { "min": 2, "max": 5 },
-    "types": [1, 2, 3, 4, 5, 6, 7],
+    "types": [1, 2, 3, 4, 7, 8, 9],
     "valueByType": {
       "1": [20, 80], "2": [15, 60], "3": [8, 30], "4": [8, 30],
-      "5": [100, 400], "6": [60, 240], "7": [20, 80]
+      "7": [100, 400], "8": [60, 240], "9": [20, 80]
     },
     "gradeScale": 0.02
   },
@@ -40,8 +40,8 @@
     "infoPacket": 700, "inlayPacket": 710, "removePacket": 711, "maxSockets": 5,
     "catalog": {
       "6101": { "type": 1, "val": 30, "name": "Hồng Ngọc" },
-      "6102": { "type": 5, "val": 200, "name": "Mã Não" },
-      "6103": { "type": 6, "val": 100, "name": "Lam Thủy Tinh" },
+      "6102": { "type": 7, "val": 200, "name": "Mã Não" },
+      "6103": { "type": 8, "val": 100, "name": "Lam Thủy Tinh" },
       "6104": { "type": 2, "val": 25, "name": "Phỉ Thúy" },
       "6105": { "type": 4, "val": 18, "name": "Trân Châu" },
       "6106": { "type": 3, "val": 18, "name": "Hắc Noãn" }
@@ -61,10 +61,11 @@
   },
 
   "ascend": {
-    "_comment": "Thăng cấp (op 17, start packet C717). Raises the instance `ascend` byte. Material = Đá Huyền Tinh (9109) — the captured ascend irons Thượng Cổ Huyền Thiết (9354) and Thần Thiết (9356) are NOT in the local catalog, so 9109 substitutes. The client shows a '<120 cấp' warning before sending; this server does not gate on level (same stance as the Đồ Đằng white-quality refusal). LOCAL: ascend is a large flat bonus per level; a failure keeps the level. Arrays indexed by current level.",
-    "op": 17, "infoPacket": 700, "startPacket": 717, "maxLevel": 5,
-    "material": 9109, "materialName": "Đá Huyền Tinh",
-    "materialNote": "thay cho Thượng Cổ Huyền Thiết (9354)/Thần Thiết (9356) không có trong catalog local",
+    "_comment": "Thăng cấp (op 17). The panel asks with C716 AscendInfo and opens on S727 (itemId, slot, percent, reward, count); C717 starts an attempt and S728 AscendResult answers it (status 2 closes the panel, any other status re-asks C716). Material = the iron the client sends: Huyền Thiết Thượng Cổ (9354, x.AncientIron) below divinePercent, Huyền Thiết Thần Đoàn (9356, x.DivineIron) at or above it (main.js ascend panel; chunk-XO7GRDPU y = 75). The client shows a '<120 cấp' warning before sending; this server does not gate on level (same stance as the Đồ Đằng white-quality refusal). LOCAL: progress percent = level x 100 / maxLevel, the reward is the same item (its `ascend` byte rises; the original turns it into another item), ascend is a large flat bonus per level, a failure keeps the level, and S728 status 0 = failed, 1 = level gained, 2 = reached maxLevel. Arrays indexed by current level.",
+    "op": 17, "infoPacket": 716, "startPacket": 717, "maxLevel": 5,
+    "ancientIron": 9354, "ancientName": "Huyền Thiết Thượng Cổ",
+    "divineIron": 9356, "divineName": "Huyền Thiết Thần Đoàn",
+    "divinePercent": 75,
     "rate":          [10000, 8000, 6000, 4000, 2500],
     "copper":        [100000, 300000, 700000, 1500000, 3000000],
     "materialCount": [2, 4, 6, 9, 13],

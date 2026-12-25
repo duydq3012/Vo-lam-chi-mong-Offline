@@ -119,7 +119,8 @@ function loadCatalog() {
 
 // `catalog` may be injected (an array of raw rows) to run over a fixed catalog in tests; otherwise the
 // shipped catalog is loaded from disk.
-module.exports = ({ send, roles, clients, save, grant, notice, catalog: injected }) => {
+// `onChange(ws)` re-pushes the bag after a reward lands (the client never asks for it on S583).
+module.exports = ({ send, roles, clients, save, grant, notice, onChange = () => {}, catalog: injected }) => {
   const { rows: catalog, source } = injected ? { rows: normalise(injected), source: 'injected' } : loadCatalog();
   const byId = new Map(catalog.map(r => [r.id, r]));
   const maxPoints = catalog.reduce((s, r) => s + r.point, 0);
@@ -206,6 +207,7 @@ module.exports = ({ send, roles, clients, save, grant, notice, catalog: injected
     if (ok) {
       s.claimed.push(achieveId);
       save();
+      onChange(ws);
       notice(ws, `Đã nhận thưởng thành tựu: ${row.goodName || row.name}`);
     } else if (row && s.completed.includes(achieveId) && s.claimed.includes(achieveId)) {
       notice(ws, 'Phần thưởng thành tựu này đã được nhận.');

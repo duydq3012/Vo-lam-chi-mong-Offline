@@ -1,7 +1,7 @@
 // Where an item that cannot be double-clicked is actually used. Each text names the panel whose server
 // module consumes the id (checked against the module, not the item description):
-//   1001/1011/1006 strengthen.material/luckyItem/protectItem, 1003 reroll.material, 1021 innate.material,
-//   9109 ascend.material (server/data/equip-upgrade.json -> equip-upgrade.cjs); gems -> equip-upgrade.cjs
+//   1001/1011 strengthen.material/luckyItem, 1003 reroll.material, 1021 innate.material,
+//   9354/9356 ascend.ancientIron/divineIron (server/data/equip-upgrade.json -> equip-upgrade.cjs); gems -> equip-upgrade.cjs
 //   gem inlay; 1006 also tuteng.cjs (MAT_SOUL); 1007/1008/1009/1011 mount-rules.json -> mounts.cjs;
 //   1010 meridian.json itemLuck -> meridian.cjs; 9105 weapon.cjs ITEM.hiddenStone; 2042 gl18.cjs and
 //   9408 dck.cjs lĩnh ngộ materials (resolved-data/client-data/kungfu.json); 2031-2034 guild.cjs C1804;
@@ -20,7 +20,7 @@ add([1011], 'Dùng trong bảng Rèn trang bị (Cường hóa) và bảng Thú 
 add([1006], 'Dùng trong bảng Rèn trang bị (Cường hóa) và Đồ Đằng.');
 add([1003], 'Dùng trong bảng Rèn trang bị (Tẩy luyện).');
 add([1021], 'Dùng trong bảng Rèn trang bị (Thiên sinh).');
-add([9109], 'Dùng trong bảng Rèn trang bị (Thăng cấp).');
+add([9354, 9356], 'Dùng trong bảng Rèn trang bị (Thăng cấp).');
 add([1004, 1005], 'Vật phẩm này dùng khi thăng cấp trang bị, server local chưa dùng đến.');
 add([1007, 1008, 1009], 'Dùng trong bảng Thú cưỡi.');
 add([1010], 'Dùng trong bảng Kinh mạch (xung mạch).');
