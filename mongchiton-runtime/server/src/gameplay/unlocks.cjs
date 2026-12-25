@@ -11,7 +11,7 @@
 const S_FEATURES = 1190;
 
 // The ids the client checks, from `Fc` (the guide), `Bi` (the Công pháp tabs) and `qd` (the event
-// bar) in main.js. Only the quest-gated ones are opened.
+// bar) in main.js. The quest-gated ones are opened, and Điểm danh now that the server runs it.
 const FEATURE = Object.freeze({
   cisha: 2002, // Thích Khách Mật Lệnh (guide step only; the system has its own state packet)
   chienhon: 2064, // Chiến hồn (guide step)
@@ -19,11 +19,12 @@ const FEATURE = Object.freeze({
   gl18: 2077, // Công pháp → GL 18 Chưởng tab (level 70 stays)
   dck: 2090, // Công pháp → Dịch Cân Kinh tab (level 61 stays)
   dantian: 2092, // Đan điền guide step (its text: "mở sau nhiệm vụ của Trưởng Lão ở Tương Dương")
+  sign: 3005, // the "Điểm danh" HUD button (welfare.cjs implements the panel)
 });
 const OPEN = Object.freeze(Object.values(FEATURE));
 // Left closed on purpose: they are operator switches, not quest locks, and open UI for systems this
 // server does not implement (gift events 1..100, mount "Thần" buttons 105/107, rank 2099,
-// Tiền Trang 2221, Đoạn Chiến Thương 3004, Điểm danh 3005).
+// Tiền Trang 2221, Đoạn Chiến Thương 3004).
 
 module.exports = function ({ send }) {
   function features(ws) {

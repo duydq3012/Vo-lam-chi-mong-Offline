@@ -2,28 +2,545 @@
   "source": "LOCAL. The welfare protocol (điểm danh / quà online / quà đăng nhập) is decoded from the client (see docs/PROTOCOL-WELFARE.md), but the client ships no reward table: every reward, threshold and duration below is a LOCAL rule, like the EXP/coin/drop curves. All item ids are real catalog ids (inventory.cjs itemDefinitions). Rewards are small consumables/materials on purpose; never VIP gear.",
   "sign": {
     "note": "Điểm danh: one check-in per server-local day grants `daily`; the month's accumulated check-in count unlocks the `tiers`. Both reset on the server-local month.",
-    "daily": [{ "id": 900001, "count": 5 }, { "id": 900002, "count": 5 }],
+    "daily": [
+      {
+        "id": 900001,
+        "count": 5
+      },
+      {
+        "id": 900002,
+        "count": 5
+      }
+    ],
     "tiers": [
-      { "day": 3, "rewards": [{ "id": 2016, "count": 2 }] },
-      { "day": 7, "rewards": [{ "id": 2014, "count": 2 }] },
-      { "day": 15, "rewards": [{ "id": 9298, "count": 3 }] },
-      { "day": 28, "rewards": [{ "id": 9318, "count": 5 }] }
+      {
+        "day": 3,
+        "rewards": [
+          {
+            "id": 2016,
+            "count": 2
+          }
+        ]
+      },
+      {
+        "day": 7,
+        "rewards": [
+          {
+            "id": 2014,
+            "count": 2
+          }
+        ]
+      },
+      {
+        "day": 15,
+        "rewards": [
+          {
+            "id": 9298,
+            "count": 3
+          }
+        ]
+      },
+      {
+        "day": 28,
+        "rewards": [
+          {
+            "id": 9318,
+            "count": 5
+          }
+        ]
+      }
     ]
   },
   "online": {
     "note": "Quà online: `tiers` are granted automatically into the bag once the accumulated online time of the server-local day reaches `minutes` (the client says 'tự động đưa vào túi'). `logins` are total-login-day rewards, claimed by hand (LoginClaim).",
     "tiers": [
-      { "minutes": 15, "rewards": [{ "id": 900001, "count": 10 }] },
-      { "minutes": 30, "rewards": [{ "id": 900002, "count": 10 }] },
-      { "minutes": 60, "rewards": [{ "id": 2016, "count": 3 }] },
-      { "minutes": 120, "rewards": [{ "id": 9298, "count": 2 }] }
+      {
+        "minutes": 15,
+        "rewards": [
+          {
+            "id": 900001,
+            "count": 10
+          }
+        ]
+      },
+      {
+        "minutes": 30,
+        "rewards": [
+          {
+            "id": 900002,
+            "count": 10
+          }
+        ]
+      },
+      {
+        "minutes": 60,
+        "rewards": [
+          {
+            "id": 2016,
+            "count": 3
+          }
+        ]
+      },
+      {
+        "minutes": 120,
+        "rewards": [
+          {
+            "id": 9298,
+            "count": 2
+          }
+        ]
+      }
     ],
     "logins": [
-      { "day": 1, "rewards": [{ "id": 900025, "count": 3 }] },
-      { "day": 2, "rewards": [{ "id": 2015, "count": 2 }] },
-      { "day": 3, "rewards": [{ "id": 2014, "count": 2 }] },
-      { "day": 5, "rewards": [{ "id": 9298, "count": 3 }] },
-      { "day": 7, "rewards": [{ "id": 9318, "count": 5 }] }
+      {
+        "day": 1,
+        "rewards": [
+          {
+            "id": 900025,
+            "count": 3
+          }
+        ]
+      },
+      {
+        "day": 2,
+        "rewards": [
+          {
+            "id": 2015,
+            "count": 2
+          }
+        ]
+      },
+      {
+        "day": 3,
+        "rewards": [
+          {
+            "id": 2014,
+            "count": 2
+          }
+        ]
+      },
+      {
+        "day": 5,
+        "rewards": [
+          {
+            "id": 9298,
+            "count": 3
+          }
+        ]
+      },
+      {
+        "day": 7,
+        "rewards": [
+          {
+            "id": 9318,
+            "count": 5
+          }
+        ]
+      }
     ]
-  }
+  },
+  "active": {
+    "note": "Năng động (LOCAL): daily score from the tasks below, reset on the server-local day. `track` is what the server counts: check (Báo danh năng động), sign (điểm danh today), online (minutes online today), kill (monsters killed today), task (quests handed in today), box (online boxes opened today). A task gives its `score` once `done` reaches `max`. Chests open at `need` points, one item each, claimed once per day.",
+    "tasks": [
+      {
+        "track": "check",
+        "name": "Báo danh năng động",
+        "tip": "Báo danh mỗi ngày",
+        "max": 1,
+        "score": 10
+      },
+      {
+        "track": "sign",
+        "name": "Điểm danh hằng ngày",
+        "tip": "Điểm danh trong Phúc lợi",
+        "max": 1,
+        "score": 10
+      },
+      {
+        "track": "online",
+        "name": "Online 60 phút",
+        "tip": "Thời gian online hôm nay",
+        "max": 60,
+        "score": 20
+      },
+      {
+        "track": "kill",
+        "name": "Hạ 300 quái",
+        "tip": "Đánh quái hoặc treo máy",
+        "max": 300,
+        "score": 20
+      },
+      {
+        "track": "task",
+        "name": "Trả 5 nhiệm vụ",
+        "tip": "Nhiệm vụ chính, phụ hoặc vòng",
+        "max": 5,
+        "score": 20
+      },
+      {
+        "track": "box",
+        "name": "Mở 3 hộp quà online",
+        "tip": "Hộp quà online mỗi 20 phút",
+        "max": 3,
+        "score": 20
+      }
+    ],
+    "chests": [
+      {
+        "need": 20,
+        "reward": {
+          "id": 1101,
+          "count": 2
+        }
+      },
+      {
+        "need": 40,
+        "reward": {
+          "id": 1201,
+          "count": 3
+        }
+      },
+      {
+        "need": 60,
+        "reward": {
+          "id": 9318,
+          "count": 5
+        }
+      },
+      {
+        "need": 80,
+        "reward": {
+          "id": 1102,
+          "count": 2
+        }
+      },
+      {
+        "need": 100,
+        "reward": {
+          "id": 1015,
+          "count": 1
+        }
+      }
+    ]
+  },
+  "box": {
+    "note": "Hộp quà online (LOCAL): one box every `everyMinutes` of online time today, at most `perDay` a day. Each box gives one roll of `pool` (weighted); `potion` rows give the HP/MP potion tier the role may use.",
+    "everyMinutes": 20,
+    "perDay": 6,
+    "pool": [
+      {
+        "potion": "hp",
+        "count": 20,
+        "weight": 30
+      },
+      {
+        "potion": "mp",
+        "count": 20,
+        "weight": 20
+      },
+      {
+        "id": 1101,
+        "count": 1,
+        "weight": 12
+      },
+      {
+        "id": 1201,
+        "count": 1,
+        "weight": 10
+      },
+      {
+        "id": 1018,
+        "count": 2,
+        "weight": 10
+      },
+      {
+        "id": 9318,
+        "count": 2,
+        "weight": 10
+      },
+      {
+        "id": 1102,
+        "count": 1,
+        "weight": 8
+      }
+    ],
+    "potions": {
+      "hp": [
+        [
+          1,
+          30101
+        ],
+        [
+          20,
+          30102
+        ],
+        [
+          40,
+          30103
+        ],
+        [
+          60,
+          30104
+        ],
+        [
+          70,
+          30105
+        ],
+        [
+          80,
+          30106
+        ]
+      ],
+      "mp": [
+        [
+          1,
+          30201
+        ],
+        [
+          20,
+          30202
+        ],
+        [
+          40,
+          30203
+        ],
+        [
+          60,
+          30204
+        ],
+        [
+          70,
+          30205
+        ],
+        [
+          80,
+          30206
+        ]
+      ]
+    }
+  },
+  "newbie": {
+    "note": "Quà tân thủ (LOCAL, approved 2026-12-25): sent once by system mail when the role reaches `level` (level 1 = first login), so a full bag loses nothing. Every item is bound. A row with `sect` maps role.party (1-4) to that sect's own piece of the captured level sets (slot 101 weapon, 103 armour, 104 wrist, 105 belt, 106 boots; tier digit 1/2/3/4 = level 1/20/40/60). Characters past a milestone when this started are not paid it.",
+    "gifts": [
+      {
+        "level": 1,
+        "title": "Quà tân thủ",
+        "body": "Chào mừng đại hiệp nhập giang hồ! Chút lộ phí và thuốc men cho những ngày đầu.",
+        "copper": 20000,
+        "items": [
+          {
+            "id": 30101,
+            "count": 50
+          },
+          {
+            "id": 30201,
+            "count": 50
+          },
+          {
+            "id": 1101,
+            "count": 2
+          }
+        ]
+      },
+      {
+        "level": 10,
+        "title": "Quà tân thủ cấp 10",
+        "body": "Trọn bộ trang bị nhập môn của bổn phái, mặc vào cho chắc tay.",
+        "copper": 30000,
+        "items": [
+          {
+            "sect": {
+              "1": 101111,
+              "2": 101121,
+              "3": 101131,
+              "4": 101141
+            },
+            "count": 1
+          },
+          {
+            "sect": {
+              "1": 103111,
+              "2": 103121,
+              "3": 103131,
+              "4": 103141
+            },
+            "count": 1
+          },
+          {
+            "sect": {
+              "1": 104111,
+              "2": 104121,
+              "3": 104131,
+              "4": 104141
+            },
+            "count": 1
+          },
+          {
+            "sect": {
+              "1": 105111,
+              "2": 105121,
+              "3": 105131,
+              "4": 105141
+            },
+            "count": 1
+          },
+          {
+            "sect": {
+              "1": 106111,
+              "2": 106121,
+              "3": 106131,
+              "4": 106141
+            },
+            "count": 1
+          },
+          {
+            "id": 1019,
+            "count": 5
+          }
+        ]
+      },
+      {
+        "level": 20,
+        "title": "Quà tân thủ cấp 20",
+        "body": "Vũ khí và y phục cấp 20 của bổn phái, kèm thuốc hợp cấp.",
+        "copper": 50000,
+        "items": [
+          {
+            "sect": {
+              "1": 101211,
+              "2": 101221,
+              "3": 101231,
+              "4": 101241
+            },
+            "count": 1
+          },
+          {
+            "sect": {
+              "1": 103211,
+              "2": 103221,
+              "3": 103231,
+              "4": 103241
+            },
+            "count": 1
+          },
+          {
+            "id": 30102,
+            "count": 100
+          },
+          {
+            "id": 30202,
+            "count": 100
+          },
+          {
+            "id": 1101,
+            "count": 3
+          }
+        ]
+      },
+      {
+        "level": 30,
+        "title": "Quà tân thủ cấp 30",
+        "body": "Tư Chất Đơn, Đá May Mắn để luyện thú và cường hoá; Hoa Hồng Đỏ để hồi sinh tại chỗ.",
+        "copper": 100000,
+        "items": [
+          {
+            "id": 1007,
+            "count": 3
+          },
+          {
+            "id": 1011,
+            "count": 3
+          },
+          {
+            "id": 1201,
+            "count": 5
+          },
+          {
+            "id": 1015,
+            "count": 1
+          }
+        ]
+      },
+      {
+        "level": 40,
+        "title": "Quà tân thủ cấp 40",
+        "body": "Y phục màu Tím và vũ khí cấp 40 của bổn phái.",
+        "copper": 150000,
+        "items": [
+          {
+            "sect": {
+              "1": 103311,
+              "2": 103321,
+              "3": 103331,
+              "4": 103341
+            },
+            "count": 1
+          },
+          {
+            "sect": {
+              "1": 101311,
+              "2": 101321,
+              "3": 101331,
+              "4": 101341
+            },
+            "count": 1
+          },
+          {
+            "id": 30103,
+            "count": 100
+          },
+          {
+            "id": 30203,
+            "count": 100
+          }
+        ]
+      },
+      {
+        "level": 50,
+        "title": "Quà tân thủ cấp 50",
+        "body": "Đã dùng được Tu Đơn: tu luyện nhanh hơn.",
+        "copper": 200000,
+        "items": [
+          {
+            "id": 1216,
+            "count": 1
+          },
+          {
+            "id": 2001,
+            "count": 5
+          },
+          {
+            "id": 9318,
+            "count": 10
+          }
+        ]
+      },
+      {
+        "level": 60,
+        "title": "Quà tân thủ cấp 60",
+        "body": "Chúc mừng đại hiệp đạt cấp 60! Vũ khí cấp 60 của bổn phái.",
+        "copper": 300000,
+        "items": [
+          {
+            "sect": {
+              "1": 101411,
+              "2": 101421,
+              "3": 101431,
+              "4": 101441
+            },
+            "count": 1
+          },
+          {
+            "id": 2002,
+            "count": 3
+          },
+          {
+            "id": 9298,
+            "count": 20
+          }
+        ]
+      }
+    ]
+  },
+  "pendingNote": "Quà chưa nhận: an online-time tier, box or chest refused for a full bag waits in role.welfare.pending until PendingTake."
 }

@@ -69,9 +69,24 @@ list** is `u8 n` followed by `n` rewards.
   docs/PROTOCOL-THANH-TUU.md. (An earlier pass treated titles.cjs as covering the whole panel with an
   empty-achievement stub; that stub is gone now that achievements.cjs owns those packets.)
 
-The remaining welfare tabs (`Box`, `Active`/`ActiveCheck`/`ChestClaim`, `Benefit`, `Pending`,
-`Affiche`) are decoded but out of this task's scope: their requests are answered with a well-formed
-empty/closed response so the panel shows an empty tab instead of hanging.
+- **Năng động** (`ActiveInfo` / `ActiveCheck` / `ChestClaim(u8 index, 1-based)` → `Active`): a daily score
+  from `welfare.json` `active.tasks`, each tracking one counter: `check` (Báo danh), `sign` (today's điểm
+  danh bit), `online` (minutes today), `kill` and `task` (counted from gameplay: monster kills and quests
+  handed in), `box` (online boxes opened). A task adds its `score` once `done` reaches `max`. Chests
+  open at `need` points, once a day. Everything resets on the server-local day (`role.welfare.daily`).
+- **Hộp quà online** (`BoxClaim` → `Box`; `OnlineInfo` also pushes `Box`): one box per `box.everyMinutes`
+  of today's online time, at most `box.perDay`. `has` = boxes left today, `cd` = seconds until the next.
+  A box rolls the weighted `box.pool`; `potion` rows give the HP/MP potion tier the role's level may use.
+- **Quà chưa nhận** (`PendingTake(i32 id)` → `Pending`): an online-time tier refused for a full bag is kept
+  in `role.welfare.pending` instead of being lost.
+- **Quà tân thủ**: not a client panel. `welfare.newbie.gifts` sends one system mail (copper + bound items)
+  per level milestone, checked at login and every 10 s; level 1 is the first login. A character that
+  existed before this rule is not paid the milestones it already passed.
+
+The client's "Việc tự làm" helper (main.js `diem-danh`, `nang-dong`, `qua-dang-nhap`, `hop-online`)
+drives these same packets, so all four of its jobs can finish.
+
+`Benefit` and `Affiche` are answered with a well-formed empty response.
 
 ## Local rules
 
@@ -96,3 +111,11 @@ chain, `tick` appended to the per-player tick, exported). `app.cjs` calls `welfa
 ready and in the admin refresh. `codec.cjs` imports `welfare.packets.sizes` for the fixed-size
 requests (530-539, 542, 543); `CodeCheck` (540) and `CodeRedeem` (541) vary and are checked inside the
 module.
+
+## Giftcode tab (C1240/C1241 -> S1260/S1261)
+
+The Giftcode tab (desktop chunk-HGOYDMSI, phone m-phuc-loi) sends C1241 Info for event 9100000 and shows
+the code box only for a content row of view 64 that carries a code object; that row's code.id comes back
+as CodeRedeem's eventId. welfare.cjs answers C1240 List with an empty S1260 and C1241 Info 9100000 with
+one view-64 row (code id 1, LOCAL wording); any other event id gets an empty Info. Redemption stays in
+CodeRedeem (once per account; optional admin limits `expires` and `maxUses`, docs/ADMIN-CONFIG.md).

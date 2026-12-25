@@ -18,12 +18,13 @@ function cut(text, from, to) {
   return text.slice(a, b);
 }
 
-function panel(enabled, state) {
+const MAIN = { info: { id: 5006, type: 1, level: 8, endLevel: 10, name: 'q', objectives: [], endNpc: { id: 1075, sceneId: 20001 } }, task: { state: 2, counts: [] } };
+function panel(enabled, state, { rows = ['nv-chinh', 'treo-may'], tasks = [MAIN] } = {}) {
   const text = createPatcher({ enabled }).apply(FILE, source, 'readable').text;
   const code = [
     'var a47 = 1, a48 = 2, a4U = 0, a4b = 1, a4c = 2, a4d = 3, a4m = 1,',
-    '  hp = [1], sK = [2], iK = [], Idt = 3000, Mdt = 6000,',
-    '  akP = [{ ma: "nv-chinh" }, { ma: "treo-may" }];',
+    '  hp = [1], hpPhu = [2], sK = [3], iK = [], Idt = 3000, Mdt = 6000,',
+    '  akP = [{ ma: "nv-chinh" }, { ma: "nv-phu" }, { ma: "treo-may" }];',
     cut(text, 'function H_(', 'function U_('),
     'var ' + cut(text, 'Oy = class {', 'function di('),
     cut(text, 'function di(', 'var Odt'),
@@ -38,13 +39,10 @@ function panel(enabled, state) {
   const bo = new context.Oy({
     selfPlay: () => self,
     daily: () => null,
-    tasks: () => [{
-      info: { id: 5006, type: 1, level: 8, endLevel: 10, name: 'q', objectives: [], endNpc: { id: 1075, sceneId: 20001 } },
-      task: { state: 2, counts: [] },
-    }],
+    tasks: () => tasks,
     level: () => state.level,
   });
-  bo.dat(['nv-chinh', 'treo-may']);
+  bo.dat(rows);
   bo.batDau(0);
   let now = 0;
   const run = (ms) => { for (const end = now + ms; now < end;) bo.buoc((now += 1000)); };
@@ -81,4 +79,15 @@ test('without the patch the closed row never comes back (the client behaviour be
   state.level = 15;
   run(60000);
   assert.equal(row('nv-chinh').tt, 'xong');
+});
+
+test('the Nhiệm vụ phụ row runs self-play on side quests (Trưởng Lão: Ám khí)', () => {
+  // Quest 508 Sát thủ bóng tối (type 2), ready to accept at Trưởng Lão.
+  const side = { info: { id: 508, type: 2, level: 14, upLevel: 0, endLevel: 0, name: 'Sát thủ bóng tối', objectives: [],
+    acceptNpc: { id: 1076, sceneId: 20002, x: 10, y: 10 }, endNpc: { id: 1076, sceneId: 20002 } }, task: { state: 0, counts: [] } };
+  const { self, run, row } = panel(true, { level: 20 }, { rows: ['nv-chinh', 'nv-phu', 'treo-may'], tasks: [side] });
+  run(15000);
+  assert.equal(row('nv-chinh').tt, 'xong', 'no main quest');
+  assert.equal(row('nv-phu').tt, 'dang');
+  assert.deepEqual([...self.state.kinds], [2], 'self-play runs on side quests');
 });

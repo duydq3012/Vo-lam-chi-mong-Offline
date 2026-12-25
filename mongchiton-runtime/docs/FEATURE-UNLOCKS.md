@@ -57,7 +57,7 @@ Bang hội were written without quest gates (their `PROTOCOL-*.md` files say so)
 | 2099 | event-bar "Bảng Xếp Hạng" button | closed: operator switch |
 | 2221 | "Tiền Trang Chi Mộng" button | closed: system not implemented |
 | 3004 | "Đoạn Chiến Thương" button | closed: system not implemented |
-| 3005 | "Điểm danh" button | closed: system not implemented |
+| 3005 | "Điểm danh" button | open: welfare.cjs runs the panel |
 
 The closed ones are activity switches, not quest locks; opening them would show buttons for panels
 nobody answers. Add an id to `FEATURE` in `unlocks.cjs` when its system exists.
@@ -84,6 +84,12 @@ together with the level grants, so the client shows its original quest text agai
 its `endLevel`. The patch re-queues the row when work appears again (level reached, a quest skip expired),
 only while the panel's own self-play is still running (`tests/selfplay-row-revive.test.cjs`).
 
+**Self-play side quests** (`selfplay-side-row`, `-kinds`, `-case`, `-pick`, `-done`, `-keep`; `chunk-DUIZS5LM.js`
+and `main.js`): the panel's rows only cover main (type 1) and daily quests, so side quests (type 2) such as
+Trưởng Lão's Ám khí (508), bow (509) and Đan điền (510) were never done by self-play. The patches add a
+"Nhiệm vụ phụ" row that runs the same self-play with the type-2 list `hpPhu`, is revived like the others,
+and keeps self-play on while it is ticked.
+
 **Self-play "go there" steps** (`selfplay-reach-step`, `main.js`): the step picker `H_` only walks to
 talk, kill and collect objectives and stops at anything else. Objectives 52/53 that the server completes
 by standing at a point (`reach` in `tasks.json`, the local quests 5011, 5018 and 5025) are now walked to,
@@ -98,9 +104,9 @@ with a notice (`tests/selfplay-catch-step.test.cjs`).
 
 **Trợ Chiến train fallback** (`trochien-train-fallback` + `trochien-train-giveup`, `main.js`): the Trợ Chiến
 option "Xong việc tự làm thì Train quái Trợ Chiến" pauses the self-play panel and sends C 50617 TrainOpen in
-place of the last treo máy row. This server implements no Trợ Chiến, so the character stood still. After 3
-unanswered TrainOpen requests the controller drops train for the session and treo máy runs
-(`tests/trochien-train-fallback.test.cjs`).
+place of the last treo máy row. The server now answers it (`gameplay/tro-chien.cjs`,
+docs/PROTOCOL-TRO-CHIEN.md); the patch remains a safety net: after 3 unanswered TrainOpen requests the
+controller drops train for the session and treo máy runs (`tests/trochien-train-fallback.test.cjs`).
 
 The other patches are the **full kungfu names** (user decision): the client abbreviates them as
 "Độc Cô 9 Kiếm" / "GL 18 Chưởng" on the Công pháp tab buttons (`main.js` `Bi[]`), the GL18 panel
