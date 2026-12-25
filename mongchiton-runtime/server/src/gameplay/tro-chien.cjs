@@ -58,6 +58,10 @@ const HOUSEKEEP_MS = 60000;      // Bế Quan / repair / Thu Lộc checks
 const BAG_CHECK_MS = 15000;      // Hành Trang check while a mode runs
 const BOOK_MAX = 30, BOOKMARK_MAX = 10;
 const EQUIP_KIND = 2;
+// A piece's own colour (a rolled drop) counts, not only the catalog's.
+const qualityOf = (it) => require('./inventory.cjs').qualityOf(it);
+const ledger = require('../monitoring/economy.cjs');
+const { salePriceOf } = require('./item-rules.cjs');
 
 module.exports = function troChien({ send, save, notice, auto, transfer, dead = () => false,
   spots, isBoss = () => false, scenes, open = () => true, suggest = () => null, levelWait = () => null,
@@ -176,13 +180,13 @@ module.exports = function troChien({ send, save, notice, auto, transfer, dead = 
     const sell = sellable(r), equips = bag.filter((it) => defs.get(it.id)?.kind === EQUIP_KIND);
     send(ws, S.HanhTrang, (w) => {
       w.u8(1).i32(t.hanhTrang).i16(Math.max(0, size - bag.length)).i16(size).u8(Math.min(sell.length, 255));
-      for (const it of sell.slice(0, 255)) { const d = defs.get(it.id); w.i32(it.id).str(d.name || '').u8(d.quality || 1).i32(it.count).i32(Math.floor((d.salePrice || 0) * it.count * 0.5)); }
+      for (const it of sell.slice(0, 255)) { const d = defs.get(it.id); w.i32(it.id).str(d.name || '').u8(qualityOf(it) || 1).i32(it.count).i32(Math.floor(salePriceOf(d) * it.count * 0.5)); }
       const keep = t.keep.slice(0, 255);
       w.u8(keep.length);
       for (const id of keep) { const d = defs.get(id) || {}; w.i32(id).str(d.name || '').u8(d.quality || 1); }
       const eq = equips.slice(0, 255);
       w.u8(eq.length);
-      for (const it of eq) { const d = defs.get(it.id); w.i32(it.id).str(d.name || '').u8(d.quality || 1); }
+      for (const it of eq) { const d = defs.get(it.id); w.i32(it.id).str(d.name || '').u8(qualityOf(it) || 1); }
     });
   }
   function anOan(ws) {
@@ -353,8 +357,8 @@ module.exports = function troChien({ send, save, notice, auto, transfer, dead = 
     const t = state(r), flags = t.hanhTrang, maxQ = (flags >>> 8) & 255 || 1;
     return (r.inventory?.slots || []).filter((it) => {
       const d = defs.get(it.id);
-      // Item quality: 0 trắng, 2 lục, 3 lam, 4 tím; the panel's "bán tới phẩm" is 1 Trắng, 2 Lục, 3 Lam.
-      return it.slot >= 100 && d && d.kind === EQUIP_KIND && (d.quality || 0) <= maxQ && !t.keep.includes(it.id)
+      // Item quality: 0/1 trắng, 2 lam, 3 lục, 4 tím (the client colour table); "bán tới phẩm" sells up to that value.
+      return it.slot >= 100 && d && d.kind === EQUIP_KIND && (qualityOf(it) || 0) <= maxQ && !t.keep.includes(it.id)
         && ((d.flags ?? (d.salePrice ? 3 : 0)) & 1) && !it.locked;
     });
   }
@@ -367,11 +371,12 @@ module.exports = function troChien({ send, save, notice, auto, transfer, dead = 
     const list = sellable(r);
     if (!list.length) return;
     let copper = 0;
-    for (const it of list) copper += Math.floor((defs.get(it.id).salePrice || 0) * it.count * 0.5);
+    for (const it of list) copper += Math.floor(salePriceOf(defs.get(it.id)) * it.count * 0.5);
     if (!Number.isSafeInteger((r.copper || 0) + copper)) return;
     const gone = new Set(list);
     r.inventory.slots = r.inventory.slots.filter((it) => !gone.has(it));
     r.copper = (r.copper || 0) + copper;
+    ledger.source(r, 'npcSell', copper);
     if (ws.tc) { ws.tc.sold += list.length; ws.tc.soldCopper += copper; ws.tc.copper += copper; }
     save(); onChange(ws);
     notice(ws, `Hành Trang: đã bán ${list.length} trang bị phẩm thấp, nhận ${copper} đồng.`);
@@ -387,6 +392,7 @@ module.exports = function troChien({ send, save, notice, auto, transfer, dead = 
       r.copper -= price; cost += price; it.dur = it.durMax; fixed++;
     }
     if (!fixed) return;
+    ledger.sink(r, 'repair', cost);
     if (ws.tc) { ws.tc.repairs += fixed; ws.tc.repairCost += cost; ws.tc.copper -= cost; }
     save(); onChange(ws, true);
     notice(ws, `Trợ Chiến: đã sửa ${fixed} trang bị, tốn ${cost} đồng.`);

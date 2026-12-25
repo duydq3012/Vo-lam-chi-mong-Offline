@@ -24,3 +24,5 @@ mongchiton-runtime/client/cdn-mct.tepaylink.vn/h5/rese/
 mongchiton-runtime/client/cdn-mct.tepaylink.vn/h5/res/data/ico_big/
 mongchiton-runtime/client/cdn-mct.tepaylink.vn/h5/res/data/ico_jpg/
 mongchiton-runtime/client/cdn-mct.tepaylink.vn/h5/v/*/audio/
+# Logs and summaries written by the load-test bots (server/loadtest/run.cjs).
+loadtest-logs/

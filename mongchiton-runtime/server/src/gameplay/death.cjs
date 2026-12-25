@@ -6,6 +6,7 @@
 //   S115 EntityRevive: u32 id, i16 x, i16 y, i32 hp
 // Local rules (no captured table): reviving here is free below level 30 and otherwise costs one Hoa Hồng
 // (items 1201-1206, the range the client counts). After AUTO_TOWN_SECS the player is revived in town.
+const events = require('../monitoring/event-log.cjs');
 const ROSES = [1201, 1202, 1203, 1204, 1205, 1206];
 const FREE_LEVEL = 30, AUTO_TOWN_SECS = 30, TOWN = 20002; // Tương Dương
 
@@ -48,7 +49,11 @@ module.exports = ({ send, world, stats, save, transfer, landing, refresh, notice
       .u16(Math.min(65535, roses(r))).u8(r.level < FREE_LEVEL ? 1 : 0).u8(mode));
     arm(ws);
   }
-  function died(ws, killer, mode = 0) { ws.role.combat.hp = 0; prompt(ws, killer, mode); }
+  function died(ws, killer, mode = 0) {
+    ws.role.combat.hp = 0;
+    events.emit('death', ws, { killer: killer?.id || 0, killerName: killer?.name, mode });
+    prompt(ws, killer, mode);
+  }
 
   function announce(ws) {
     const r = ws.role;
@@ -64,12 +69,14 @@ module.exports = ({ send, world, stats, save, transfer, landing, refresh, notice
       const paid = !free && r.level >= FREE_LEVEL;
       if (paid && !takeRose(r)) { notice(ws, 'Cần Hoa Hồng Đỏ để hồi sinh tại chỗ. Hãy chọn Về thành.'); prompt(ws); return false; }
       stop(ws); restore(r); announce(ws); refresh(ws, paid); save();
+      events.emit('revive', ws, { mode: 'here', paid });
       return true;
     }
     stop(ws); restore(r); announce(ws);
     // Town revive moves the player to Tương Dương; if a transfer is impossible right now, stay revived in place.
     if (r.scene !== TOWN || !ws.entity) transfer(ws, TOWN);
     refresh(ws, false); save();
+    events.emit('revive', ws, { mode: 'town', paid: false });
     return true;
   }
   // A character saved while dead (crash, logout during the countdown) wakes up in town.

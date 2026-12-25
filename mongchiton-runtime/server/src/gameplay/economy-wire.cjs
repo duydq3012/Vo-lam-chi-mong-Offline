@@ -22,8 +22,8 @@ function reader(b, start = 0, label = 'packet') {
 // same helpers inventory.writeItem uses, so an upgraded item looks the same in a trade, mail or stall
 // window as in the bag. Required lazily: inventory.cjs requires this module's users at load time.
 function writeRecord(w, it, slot = it.slot) {
-  const inv = require('./inventory.cjs'), assets = require('../data/items.cjs');
-  w.i16(slot).i32(it.id).i32(it.count || 1).u8(it.quality ?? assets.quality(it.id)).u8(it.bind ? 1 : 0);
+  const inv = require('./inventory.cjs');
+  w.i16(slot).i32(it.id).i32(it.count || 1).u8(inv.qualityOf(it)).u8(it.bind ? 1 : 0);
   inv.writeInstanceTail(w, it);
   return w;
 }

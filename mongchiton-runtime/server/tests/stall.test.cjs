@@ -103,14 +103,14 @@ test('buying is atomic, pays an offline seller, and the same lot cannot be bough
   buy(h, b, 1, row);
   assert.equal(h.saves(), saves + 2, 'the purchase and the sale-notice mail');
   assert.equal(buyer.copper, 700); assert.equal(buyer.wallet.gold, 90);
-  assert.equal(seller.copper, 1300); assert.equal(seller.wallet.gold, 110);
+  assert.equal(seller.copper, 1285, 'the price minus the 5% stall tax'); assert.equal(seller.wallet.gold, 110);
   assert.equal(buyer.inventory.slots.filter(it => it.id === SWORD && it.dur === 4).length, 1);
   assert.equal(h.api.state(seller).rows.length, 0);
   assert.equal(h.api.state(seller).log[0].buyer, 'Khách');
   assert.equal(h.mail.box(seller).list.length, 1, 'the offline seller is told by mail');
   // Again, from the same buyer and from another: nothing more changes hands.
   buy(h, b, 1, row); buy(h, o, 1, row);
-  assert.equal(buyer.copper, 700); assert.equal(other.copper, 1000); assert.equal(seller.copper, 1300);
+  assert.equal(buyer.copper, 700); assert.equal(other.copper, 1000); assert.equal(seller.copper, 1285);
   assert.equal(buyer.inventory.slots.filter(it => it.id === SWORD).length, 1);
   assert.equal(other.inventory.slots.length, 0);
   // Taking it back after the sale does nothing either.
@@ -140,7 +140,7 @@ test('an online seller is paid live; poor or full-bagged buyers are refused with
   assert.equal(stuffed.copper, 1000);
   assert.equal(h.api.state(seller).rows.length, 1);
   buy(h, r, 1, row);
-  assert.equal(seller.copper, 1100);
+  assert.equal(seller.copper, 1095);
   assert.ok(h.last(S.Sold, s), 'the seller sees the sale as it happens');
   assert.equal(h.mail.box(seller).list.length, 0);
 });
@@ -177,6 +177,39 @@ test('expired stock goes home by mail, once', () => {
   const ws = { ready: true, role: seller };
   h.mail.handle(ws, createMail.C.Claim, body(w => w.i32(box[0].id)));
   assert.equal(seller.inventory.slots.reduce((n, it) => n + (it.id === POTION ? it.count : 0), 0), 7);
+});
+
+// The ids an S240 body defines: each record is walked with the client's reader order.
+function definedIds(b) {
+  const r = read(b), ids = [];
+  for (let n = r.u16(); n > 0; n--) {
+    ids.push(r.i32()); r.u8(); r.u16(); r.str(); r.u8(); r.i32();
+    const skip = bytes => { for (let i = 0; i < bytes; i++) r.u8(); };
+    skip(4 * 8 + 2 * 4 + 2 * 8 + 5 * 4 + 1 + 4 * 4 + 1 + 4 + 2 + 4 + 7 * 4);
+  }
+  assert.equal(r.left(), 0);
+  return ids;
+}
+
+test('stall rows are preceded by their item definitions, for the seller after a relog and for a viewer', () => {
+  const PUBLISHER = 101121;   // outside the login catalog
+  const seller = role(1, 'Lão Bán', [{ slot: 100, id: PUBLISHER, count: 1 }]), buyer = role(2, 'Khách');
+  const s = { ready: true, role: seller }, b = { ready: true, role: buyer };
+  const h = harness([seller, buyer], [s, b]);
+  h.api.handle(s, C.List, body(w => w.i16(100).i32(500).i32(0)));
+  assert.equal(h.api.state(seller).rows.length, 1);
+
+  const check = (ws, id, act) => {
+    h.packets.length = 0;
+    act();
+    const at = h.packets.findIndex(p => p.p === ws && p.id === id);
+    assert.ok(at >= 0, `S${id} sent`);
+    const defs = h.packets.slice(0, at).filter(p => p.p === ws && p.id === 240).flatMap(p => definedIds(p.b));
+    assert.ok(defs.includes(PUBLISHER), `S240 before S${id}`);
+  };
+  const relog = { ready: true, role: seller };
+  check(relog, S.Mine, () => h.api.login(relog));
+  check(b, S.View, () => h.api.handle(b, C.View, body(w => w.i32(1))));
 });
 
 test('malformed stall bodies close the socket', () => {

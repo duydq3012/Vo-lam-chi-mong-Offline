@@ -166,6 +166,15 @@ const PATCHES = Object.freeze([
   { id: 'trochien-train-fallback', file: BUILD + 'main.js', variant: 'readable',
     find: 'this.tc.v.train && this.env.bo.chiConTreo() ? "train" : ""',
     replace: 'this.tc.v.train && !this.khongTrain && this.env.bo.chiConTreo() ? "train" : ""' },
+  // The Trợ Chiến panel names item quality 2 "Lục" and 3 "Lam", but the client's own colour table
+  // (chunk-JDZN5XQZ `I`) draws 2 blue (#1e90ff) and 3 green (#00ff00), and the bag, tooltips and
+  // ground labels follow that table. So "bán tới phẩm Lam" sold green gear. Name them by the colour.
+  { id: 'trochien-quality-sell-labels', file: BUILD + 'chunk-DUIZS5LM.js', variant: 'readable',
+    find: '{ v: 2, ten: "Lục" },\n            { v: 3, ten: "Lam" },',
+    replace: '{ v: 2, ten: "Lam" },\n            { v: 3, ten: "Lục" },' },
+  { id: 'trochien-quality-report-labels', file: BUILD + 'chunk-IHRIYAEX.js', variant: 'readable',
+    find: '{ 2: "Lục", 3: "Lam", 4: "Tím",',
+    replace: '{ 2: "Lam", 3: "Lục", 4: "Tím",' },
   { id: 'trochien-train-giveup', file: BUILD + 'main.js', variant: 'readable',
     find: [
       '          if (!this.bai || (this.bai.xin && al2 >= this.bai.han))',

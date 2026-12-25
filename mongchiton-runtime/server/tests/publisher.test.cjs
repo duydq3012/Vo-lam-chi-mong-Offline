@@ -128,7 +128,8 @@ test('selling to an NPC follows the client: flag bit 1 sells (even at salePrice 
   assert.ok(!role.inventory.slots.some(s => s.slot === 100), free.name + ' (salePrice 0) is sold');
   assert.equal(role.copper, 0);
   sell(priced.id, 101, 2);
-  assert.equal(role.copper, Math.floor(priced.salePrice * 2 * 0.5), priced.name + ' pays half price (bound)');
+  // LOCAL sale-price overrides (economy.json, e.g. Đĩnh Sắt) replace the catalog price.
+  assert.equal(role.copper, Math.floor(require('../src/gameplay/item-rules.cjs').salePriceOf(priced) * 2 * 0.5), priced.name + ' pays half price (bound)');
   sell(locked.id, 102, 1);
   assert.ok(role.inventory.slots.some(s => s.slot === 102), locked.name + ' (no flag bit 1) stays');
   assert.match(packets.find(p => p.id === 112).b.toString(), /không thể bán/);

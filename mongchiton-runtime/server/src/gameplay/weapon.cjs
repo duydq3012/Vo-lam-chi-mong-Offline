@@ -4,6 +4,7 @@
 // Balance rows are read from resolved-data/client-data/weapon.json, never invented.
 // See docs/PROTOCOL-BINH-KHI.md for the recovered wire format and the local-formula notes.
 const table = require('../../../resolved-data/client-data/weapon.json');
+const ledger = require('../monitoring/economy.cjs');
 const props = table.props;
 const HIDDEN = new Map(table.hidden.map((row) => [row.id, row]));
 const BOW = new Map(table.bow.map((row) => [row.id, row]));
@@ -162,6 +163,7 @@ function pay(r, copper, zhenqi, needs) {
   if (short) return short;
   const bag = r.inventory?.slots || [];
   r.copper -= copper;
+  ledger.sink(r, 'upgrade', copper);
   if (zhenqi > 0 && r.zhenqi) r.zhenqi.now -= zhenqi;
   for (const [ids, count] of needs) {
     let left = count;

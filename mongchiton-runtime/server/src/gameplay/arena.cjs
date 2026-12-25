@@ -503,7 +503,7 @@ module.exports = ({send,clients,roles,save,writeItem,snapshot=()=>{},resources=(
   function claim(ws) {
     const a = st(ws.role),p = a.pending;
     if (!(p.exp>0||p.prestige>0||p.copper>0||p.zhenqi>0)) {notice(ws,'Chưa có lợi ích nào để nhận.');return;}
-    const levels = reward(ws.role,p.exp,p.copper);
+    const levels = reward(ws.role,p.exp,p.copper,'activity');
     ws.role.zhenqi ||= {now:1000,max:1000000};
     ws.role.zhenqi.now = Math.min(ws.role.zhenqi.max,(ws.role.zhenqi.now||0)+p.zhenqi);
     a.prestige += p.prestige;

@@ -33,7 +33,7 @@ function setup({ clock = new Date(2026, 5, 10, 8).getTime(), roles } = {}) {
   const grant = (r, id, n) => { if (!catalog.has(id)) return false; r.inventory ||= { pages: 10, slots: [] };
     r.inventory.slots.push({ id, slot: 100 + r.inventory.slots.length, count: n }); granted.push(id); return true; };
   const state = { now: clock };
-  const role = { id: 1, account: 'acc', copper: 0, inventory: { pages: 10, slots: [] } };
+  const role = { id: 1, account: 'acc', level: 20, copper: 0, inventory: { pages: 10, slots: [] } };
   const w = create({ send: (ws, id, fn) => { const wr = new Writer(); fn(wr); packets.push({ id, b: wr.bytes() }); },
     save: () => {}, grant, itemDefs: itemDefinitions, roles: roles || (() => [role]), now: () => state.now, config: CONFIG, codes: CODES });
   const ws = { ready: true, role };
@@ -118,8 +118,8 @@ test('quà đăng nhập: login days accumulate and claim once', () => {
 });
 
 test('giftcode redeems once per account then refuses, rejects unknown codes, grants only real ids', () => {
-  const r1 = { id: 1, account: 'acc', copper: 0, inventory: { pages: 10, slots: [] } };
-  const r2 = { id: 2, account: 'acc', copper: 0, inventory: { pages: 10, slots: [] } };
+  const r1 = { id: 1, account: 'acc', level: 20, copper: 0, inventory: { pages: 10, slots: [] } };
+  const r2 = { id: 2, account: 'acc', level: 20, copper: 0, inventory: { pages: 10, slots: [] } };
   const packets = [], granted = [];
   const grant = (r, id, n) => { if (!catalog.has(id)) return false; r.inventory ||= { pages: 10, slots: [] };
     r.inventory.slots.push({ id, slot: 100 + r.inventory.slots.length, count: n }); granted.push(id); return true; };
@@ -128,8 +128,8 @@ test('giftcode redeems once per account then refuses, rejects unknown codes, gra
   const ws1 = { ready: true, role: r1 }, ws2 = { ready: true, role: r2 };
   w.handle(ws1, w.C.CodeRedeem, redeemBody('good'));              // case-insensitive
   const code = parseCode(last(packets, w.S.Code).b);
-  assert.equal(code.copper, 1000); assert.equal(code.gold, 50); assert.equal(code.items[0].id, 900001);
-  assert.equal(r1.copper, 1000); assert.equal(r1.wallet.gold, 50);
+  assert.equal(code.copper, 1000); assert.equal(code.locked, 50); assert.equal(code.gold, 0); assert.equal(code.items[0].id, 900001);
+  assert.equal(r1.copper, 1000); assert.equal(r1.wallet.locked, 50); assert.equal(r1.wallet.gold, 0);
   assert.ok(packets.some(p => p.id === w.S.CodeDone), 'CodeDone sent');
   const before = packets.filter(p => p.id === w.S.Code).length;
   w.handle(ws1, w.C.CodeRedeem, redeemBody('GOOD'));              // same role again → refuse

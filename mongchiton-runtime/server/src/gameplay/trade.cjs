@@ -8,6 +8,10 @@
 // the instance. Both sides lock, both confirm, then commit() re-checks everything and swaps in one
 // synchronous step, rolling back on any failure, and calls save() once.
 const { reader, writeRecord } = require('./economy-wire.cjs');
+const events = require('../monitoring/event-log.cjs');
+const defaultLedger = require('../monitoring/economy.cjs');
+const { IRON_ID } = require('./item-rules.cjs');
+const rules = require('../../data/economy.json');   // LOCAL: tradeTax, read at call time (admin edits apply live)
 
 const IN = 870;
 const S = { Invite: 871, Open: 872, Items: 873, Money: 874, Mount: 875, Lock: 876, Result: 877 };
@@ -23,7 +27,7 @@ const INVITE_MS = 60000;   // how long an invite can be answered
 const RANGE = 10;          // tiles, to invite and to accept
 const KEEP_RANGE = 20;     // tiles, beyond which an open trade is cancelled
 
-module.exports = function trade({ send, clients, save, inventory, refresh = () => {}, now = Date.now }) {
+module.exports = function trade({ send, clients, save, inventory, refresh = () => {}, now = Date.now, ledger = defaultLedger }) {
   const notice = (ws, text) => send(ws, 112, w => w.u8(1).str(text));
   const online = id => [...clients].find(p => p.ready && p.role?.id === id);
   const invites = new Map();               // `${targetId}:${fromId}` -> expiry
@@ -38,6 +42,9 @@ module.exports = function trade({ send, clients, save, inventory, refresh = () =
 
   function items(t, owner) {
     const s = t.sides.get(owner);
+    // The partner's client may not know a non-core item yet: send its S240 definition first, or the
+    // trade window shows a bare id with no icon.
+    for (const p of t.ws) inventory.held?.(p, s.items.map(o => o.item));
     both(t, S.Items, w => { w.i32(owner.role.id).u8(s.items.length); for (const o of s.items) writeRecord(w, o.item); });
   }
   function money(t, owner) {
@@ -51,7 +58,10 @@ module.exports = function trade({ send, clients, save, inventory, refresh = () =
       send(p, S.Result, w => w.u8(0).str(texts.get(p) || texts.get(null) || 'Giao dịch đã bị hủy.'));
     }
   }
-  function cancel(t, text) { close(t, new Map([[null, text]])); }
+  function cancel(t, text) {
+    events.emit('trade', t.ws[0], { action: 'cancel', with: t.ws[1].role.id });
+    close(t, new Map([[null, text]]));
+  }
 
   function bagItem(r, slot) {
     const inv = r.inventory;
@@ -69,7 +79,9 @@ module.exports = function trade({ send, clients, save, inventory, refresh = () =
       if (s.copper > (p.role.copper || 0) || s.gold > (p.role.wallet?.gold || 0))
         return cancel(t, `${p.role.name} không đủ tiền, giao dịch bị hủy.`);
     }
-    const copperA = a.role.copper - A.copper + B.copper, copperB = b.role.copper - B.copper + A.copper;
+    // LOCAL: offered copper arrives minus the trade tax; tpoint is not taxed.
+    A.tax = defaultLedger.taxOf(A.copper, rules.tradeTax); B.tax = defaultLedger.taxOf(B.copper, rules.tradeTax);
+    const copperA = a.role.copper - A.copper + B.copper - B.tax, copperB = b.role.copper - B.copper + A.copper - A.tax;
     const goldA = a.role.wallet.gold - A.gold + B.gold, goldB = b.role.wallet.gold - B.gold + A.gold;
     if (![copperA, copperB, goldA, goldB].every(Number.isSafeInteger)) return cancel(t, 'Số tiền vượt giới hạn, giao dịch bị hủy.');
     const backup = t.ws.map(p => structuredClone(p.role.inventory));
@@ -80,10 +92,19 @@ module.exports = function trade({ send, clients, save, inventory, refresh = () =
     if (!inventory.receive(a.role, fromB)) { restore(); return cancel(t, `Túi đồ của ${a.role.name} không đủ chỗ, giao dịch bị hủy.`); }
     if (!inventory.receive(b.role, fromA)) { restore(); return cancel(t, `Túi đồ của ${b.role.name} không đủ chỗ, giao dịch bị hủy.`); }
     a.role.copper = copperA; b.role.copper = copperB; a.role.wallet.gold = goldA; b.role.wallet.gold = goldB;
+    ledger.transfer('trade', a.role, b.role, A.copper, A.tax);
+    ledger.transfer('trade', b.role, a.role, B.copper, B.tax);
+    const iron = list => list.reduce((n, it) => n + (it.id === IRON_ID ? it.count : 0), 0);
+    ledger.received?.('trade', a.role, b.role, { iron: iron(fromA), tpoint: A.gold });
+    ledger.received?.('trade', b.role, a.role, { iron: iron(fromB), tpoint: B.gold });
     save();
+    // `s` is what the other side offered, i.e. what `p` receives.
     for (const [p, got, s] of [[a, fromB, B], [b, fromA, A]]) {
       delete p.trade;
-      send(p, S.Result, w => { w.u8(1).f64(s.copper).i32(s.gold).str('').u8(got.length); for (const it of got) w.i32(it.id).i32(it.count); });
+      const from = (p === a ? b : a).role, net = s.copper - s.tax;
+      events.emit('trade', p, { action: 'complete', with: from.id, items: got.map(it => ({ item: it.id, count: it.count })), copper: s.copper, tax: s.tax, gold: s.gold });
+      send(p, S.Result, w => { w.u8(1).f64(net).i32(s.gold).str('').u8(got.length); for (const it of got) w.i32(it.id).i32(it.count); });
+      if (s.tax) notice(p, `Nhận ${net} đồng từ ${from.name} (đã trừ thuế ${defaultLedger.percent(rules.tradeTax)}: ${s.tax} đồng).`);
       inventory.snapshot(p); inventory.wallet(p); refresh(p);
     }
   }
@@ -98,6 +119,7 @@ module.exports = function trade({ send, clients, save, inventory, refresh = () =
     invites.set(`${targetId}:${ws.role.id}`, now() + INVITE_MS);
     send(target, S.Invite, w => w.i32(ws.role.id).str(ws.role.name));
     notice(ws, `Đã gửi lời mời giao dịch tới ${target.role.name}.`);
+    events.emit('trade', ws, { action: 'request', with: targetId });
   }
   function answer(ws, accept, fromId) {
     const key = `${ws.role.id}:${fromId}`, until = invites.get(key);
@@ -108,6 +130,7 @@ module.exports = function trade({ send, clients, save, inventory, refresh = () =
     if (ws.trade || from.trade) return notice(ws, 'Một bên đang bận giao dịch.');
     if (!ws.ready || far(ws, from, RANGE)) return notice(ws, 'Hai bên cách nhau quá xa.');
     if (dead(ws) || dead(from)) return notice(ws, 'Không thể giao dịch khi đã tử vong.');
+    events.emit('trade', ws, { action: 'accept', with: fromId });
     const t = { ws: [from, ws], sides: new Map() };
     for (const p of t.ws) {
       // The entity is recreated on every scene entry, so a changed one means the side left the map.
@@ -130,6 +153,7 @@ module.exports = function trade({ send, clients, save, inventory, refresh = () =
     const t = ws.trade, s = side(ws);
     if (!t) return true;
     if (op === C.Cancel) {
+      events.emit('trade', ws, { action: 'cancel', with: peerOf(ws)?.role.id });
       close(t, new Map([[ws, 'Bạn đã hủy giao dịch.'], [peerOf(ws), `${ws.role.name} đã hủy giao dịch.`]]));
       return true;
     }

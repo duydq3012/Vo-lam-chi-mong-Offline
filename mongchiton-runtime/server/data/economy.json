@@ -1,0 +1,13 @@
+{
+  "note": "LOCAL rules (this server's own, not from the original game): tax on copper paid between players, the admin alert thresholds (0 = alert off), NPC sale price overrides per unbound unit, the character level needed to redeem a giftcode, and the base stat from which equipment counts as broken and is never handed out.",
+  "salePriceOverrides": { "9318": 50000 },
+  "giftcodeMinLevel": 20,
+  "maxItemStat": 1000000,
+  "stallTax": 0.05,
+  "tradeTax": 0.05,
+  "alerts": {
+    "hourlyGainCopper": 2000000,
+    "transferCopper": 1000000
+  },
+  "botAccountPrefixes": ["ltbot"]
+}

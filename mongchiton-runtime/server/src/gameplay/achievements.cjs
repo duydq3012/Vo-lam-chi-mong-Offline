@@ -203,7 +203,7 @@ module.exports = ({ send, roles, clients, save, grant, notice, onChange = () => 
   function claim(ws, achieveId) {
     const r = ws.role, s = state(r);
     const row = byId.get(achieveId);
-    const ok = !!row && claimable(r, row, s) && grant(r, row.goodId, rewardQty(row));
+    const ok = !!row && claimable(r, row, s) && grant(r, row.goodId, rewardQty(row), true);   // LOCAL: rewards are bound
     if (ok) {
       s.claimed.push(achieveId);
       save();

@@ -3,6 +3,7 @@ const timing=require('../combat/timing.cjs');
 const { support, attackSkill, learned } = require("./skill-rules.cjs");
 const definitions = require("../../data/skills.json");
 const { requiredExp, reward } = require("./progression.cjs");
+const events = require("../monitoring/event-log.cjs");
 const itemBuffRules = require("./item-buffs.cjs");
 const DUMMY_MAX_HP = 2_000_000_000;
 const { passiveStats, drainAmount, level: skillLevel } = require("../combat/skill-stats.cjs");
@@ -23,6 +24,12 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
   const dummies = new Map();
   // Monsters are kept per world place: the scene ID, or a private dungeon copy (instances.cjs).
   const where = ws => ws.place?.scene === ws.role.scene ? ws.place.key : ws.role.scene;
+  // Item grants by a system, recorded in the event log with their source.
+  const grantAs = source => (r, id, n, bind, mint) => {
+    const ok = inventory.grant(r, id, n, bind, mint);
+    if (ok) events.emit('item', r, { action: 'grant', item: id, count: n, source });
+    return ok;
+  };
   const combo = require("./pve-combo.cjs").createCombo({send,changed:ws=>{
     if(ws.entity)for(const peer of world.observers(ws.entity))
       send(peer,116,w=>{w.u32(ws.role.id);require('./appearance.cjs').write(w,ws.role);});
@@ -113,7 +120,8 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
         tasks.event(ws,1,d.cfgId||d.id,d.entity.scene);
         mounts.gain(ws,require("../../data/mount-rules.json").killExp);
         const gainedExp = d.exp * itemBuffRules.expMultiplier(ws.role);
-        const levels = reward(ws.role, gainedExp, d.copper);
+        if (events.enabled) events.emit('kill', ws, { cfgId: d.cfgId || 0, monster: d.name, level: d.level, exp: gainedExp, copper: d.copper });
+        const levels = reward(ws.role, gainedExp, d.copper, 'monster');
         troChien.killed(ws, d, gainedExp);
         welfare.count(ws, 'kill');
         if (levels) { ws.role.combat.hp = stats(ws.role).hp; ws.role.combat.mp = stats(ws.role).mp; state(ws); }
@@ -194,7 +202,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     duelOpp:(ws,id)=>duel.isOpp(ws,id),duelMatch:(ws,peer)=>duel.inMatch(ws,peer),onDuelDeath:peer=>duel.onDeath(peer),
     arenaMatch:(ws,peer)=>arena.inArena(ws)&&arena.inArena(peer),arenaFoe:(ws,peer)=>arena.foe(ws,peer),
     died:(ws,killer,mode=0)=>{auto.stop(ws);meditation.stop(ws);death.died(ws,killer,mode);
-      const by=[...clients].find(p=>p.ready&&p.role?.id===killer.id);troChien.died(ws);if(by){troChien.pkDied(ws,by);troChien.pkKilled(by,ws);}if(by&&!arena.kill(by,ws))huashan.kill(by,ws);},refresh:ws=>{self(ws);resources(ws);sheet(ws);}});
+      const by=[...clients].find(p=>p.ready&&p.role?.id===killer.id);troChien.died(ws);if(by)events.emit('player_kill',by,{victim:ws.role.id,victimName:ws.role.name,mode});if(by){troChien.pkDied(ws,by);troChien.pkKilled(by,ws);}if(by&&!arena.kill(by,ws))huashan.kill(by,ws);},refresh:ws=>{self(ws);resources(ws);sheet(ws);}});
   const meditation = require("./meditation.cjs")({send,world,auto,notice,
     allowed: ws => currentHp(ws.role)>0 && !jump.flying(ws) && !effects.blocked(ws.entity)
       && !require('./mounts.cjs').ridden(ws.role)
@@ -221,7 +229,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     needsItem: (r, id) => tasks.needsItem(r, id),
     // Tu Đơn (drugType 12) from the bag: same level-up handling as a kill's EXP.
     gainExp: (ws, exp) => {
-      const levels = reward(ws.role, exp, 0);
+      const levels = reward(ws.role, exp, 0, 'pill');
       if (levels) { ws.role.combat.hp = stats(ws.role).hp; ws.role.combat.mp = stats(ws.role).mp; state(ws); }
       sheet(ws); self(ws);
       return levels;
@@ -248,7 +256,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     inventory,combat:require("./mount-combat.cjs")({send,world,stats,
       targets:ws=>dummies.get(where(ws))?.values()||[],
       canAct:ws=>ws.ready&&!jump.flying(ws)&&!effects.blocked(ws.entity)&&currentHp(ws.role)>0,
-      heal:(ws,id,n)=>{if(id===55001){if(!inventory.grant(ws.role,900025,1)){notice(ws,'Túi đầy, không thể nhận sữa ngựa.');return;}inventory.snapshot(ws);}else if(id===55006)ws.role.combat.mp=Math.min(stats(ws.role).mp,mana(ws)+n);else if(id===55007)ws.role.combat.pp=Math.min(stats(ws.role).pp,jump.pp(ws)+n);else ws.role.combat.hp=Math.min(stats(ws.role).hp,currentHp(ws.role)+n);resources(ws);self(ws);save();},
+      heal:(ws,id,n)=>{if(id===55001){if(!grantAs('mount')(ws.role,900025,1)){notice(ws,'Túi đầy, không thể nhận sữa ngựa.');return;}inventory.snapshot(ws);}else if(id===55006)ws.role.combat.mp=Math.min(stats(ws.role).mp,mana(ws)+n);else if(id===55007)ws.role.combat.pp=Math.min(stats(ws.role).pp,jump.pp(ws)+n);else ws.role.combat.hp=Math.min(stats(ws.role).hp,currentHp(ws.role)+n);resources(ws);self(ws);save();},
       hurt:(ws,d,id,n)=>{monsterAI.engage(d,ws);n=Math.min(combo.damage(ws,d,n),d.hp);d.hp-=n;broadcast(d,109,w=>writeAttack(w,{attacker:ws.role.id,target:d.id,skill:id,dmg:n,hp:d.hp}));broadcast(d,110,w=>w.u32(d.id).i32(d.hp).i32(d.maxHp));if(d.hp===0)killed(d,ws.role.id);save();}
     }),
     wildDefinitions:(()=>{const fs=require('fs'),p=require('path').join(__dirname,'../../data/wild-mounts.json'),local=fs.existsSync(p)?JSON.parse(fs.readFileSync(p)):[];const grid=collision?.maps?.get(20030);const horses=require('./monsters.cjs').allSpawns(20030,grid).filter(row=>require('./wild-horses.cjs').horseId(20030,row.cfgId)).map(row=>({entityId:row.id,scene:20030,cfgId:row.cfgId,horseId:require('./wild-horses.cjs').horseId(20030,row.cfgId),model:row.model,x:row.x,y:row.y}));return [...local,...horses];})(),
@@ -260,7 +268,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     onComplete:(ws,d)=>{weapon.questDone(ws,d.id);dantian.questDone(ws,d.id);welfare.count(ws,'task');}});
   // Self-play buys the item of a buy-at-shop quest instead of grinding for it (quest-buy.cjs).
   const questBuy = require("./quest-buy.cjs")({send,tasks,inventory,stopAuto:ws=>auto.stop(ws)});
-  const drops = require("./drops.cjs")({send,world,save,collision,notice,members:ws=>social.members(ws),grant:(r,id,n)=>inventory.grant(r,id,n,false),changed:ws=>{self(ws);inventory.snapshot(ws);},picked:(ws,item)=>troChien.picked(ws,item),questDrops:require("../data/publisher.cjs").questDrops,wants:(ws,id)=>tasks.needsItem(ws.role,id)});
+  const drops = require("./drops.cjs")({send,world,save,collision,notice,members:ws=>social.members(ws),grant:(r,id,n,mint)=>inventory.grant(r,id,n,false,mint),changed:ws=>{self(ws);inventory.snapshot(ws);},picked:(ws,item)=>troChien.picked(ws,item),questDrops:require("../data/publisher.cjs").questDrops,wants:(ws,id)=>tasks.needsItem(ws.role,id)});
   // Systems read out of the original client; each one's protocol and provenance is in docs/PROTOCOL-*.md.
   const refreshAll = ws => { sheet(ws); self(ws); inventory.snapshot(ws); };
   const roleById = id => roles().find(r => r.id === id);
@@ -305,9 +313,9 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
   const prestige = require("./prestige.cjs")({send,save,inventory,onChange:ws=>sheet(ws),
     arenaPool:{get:r=>arena.state(r).prestige,set:(r,v)=>{arena.state(r).prestige=v;}}});
   const mentor = require("./mentor.cjs")({send,clients,roles,save,stats,solo,
-    writeItem:inventory.writeItem,grant:(r,id,n)=>inventory.grant(r,id,n),changed:ws=>{self(ws);state(ws);}});
+    writeItem:inventory.writeItem,grant:grantAs('mentor'),changed:ws=>{self(ws);state(ws);}});
   const wedding = require("./wedding.cjs")({send,clients,roles,save,scenes,stats,solo,
-    grant:(r,id,n)=>inventory.grant(r,id,n),changed:ws=>{self(ws);state(ws);},
+    grant:grantAs('wedding'),changed:ws=>{self(ws);state(ws);},
     warp:(ws,scene,x,y)=>{if(!transfer?.(ws,scene))return false;Object.assign(ws.role,{x,y});return true;}});
   const arena = require("./arena.cjs")({send,clients,roles,save,party:id=>social.members(id),
     writeItem:inventory.writeItem,snapshot:inventory.snapshot,self,sheet,resources,
@@ -328,13 +336,13 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
       if(ws.role.combat.hp===0){auto.stop(ws);meditation.stop(ws);death.died(ws,{id:0,name:'Hỏa Pháo Chiến Trường'});}
       self(ws);resources(ws);save();},
     maxHp:ws=>stats(ws.role).hp,
-    grant:(r,id,n)=>inventory.grant(r,id,n)});
+    grant:grantAs('huashan')});
   // Giao dịch, Phi Cáp Truyền Thư, bày bán: economy.cjs.
   const economy = require("./economy.cjs")({send,clients,roles,save,inventory,refresh:ws=>{self(ws);sheet(ws);}});
   const instances = require("./instances.cjs")({send,clients,save,world,scenes,collision,
     team:ws=>social.team(ws),actors:key=>dummies.get(key),alive:ws=>currentHp(ws.role)>0,
     stop:ws=>{meditation.stop(ws);auto.stop(ws);jump.stop(ws);},
-    reward:(r,exp,copper)=>reward(r,exp,copper),
+    reward:(r,exp,copper)=>reward(r,exp,copper,'activity'),
     refresh:(ws,levels)=>{if(levels){ws.role.combat.hp=stats(ws.role).hp;ws.role.combat.mp=stats(ws.role).mp;state(ws);}sheet(ws);self(ws);},
     drop:key=>{for(const d of dummies.get(key)?.values()||[]){effects.clear(d.entity);world.remove(d.entity);}dummies.delete(key);monsterAI.forget(key);}});
   const activity = require("./activity.cjs")({send,clients,collision,actors:key=>dummies.get(key)});
@@ -365,21 +373,21 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
   const honHoan = require("./hon-hoan.cjs")({send,save,onChange:ws=>{self(ws);sheet(ws);}});
   const lucLong = require("./luc-long.cjs")({send,save});
   const thienPhu = require("./thien-phu.cjs")({send,save});
-  const yuanpan = require("./yuanpan.cjs")({send,save,grant:(r,id,n)=>inventory.grant(r,id,n),onChange:ws=>inventory.snapshot(ws)});
+  const yuanpan = require("./yuanpan.cjs")({send,save,grant:grantAs('yuanpan'),onChange:ws=>inventory.snapshot(ws)});
   const vanBao = require("./van-bao.cjs")({send,save});
-  const squirrel = require("./squirrel.cjs")({send,save,grant:(r,id,n)=>inventory.grant(r,id,n),defs:(ws,ids)=>inventory.held(ws,ids.map(id=>({id}))),onChange:ws=>inventory.snapshot(ws)});
+  const squirrel = require("./squirrel.cjs")({send,save,grant:grantAs('squirrel'),defs:(ws,ids)=>inventory.held(ws,ids.map(id=>({id}))),onChange:ws=>inventory.snapshot(ws)});
   // Bế Quan (biguan): passive seclusion cultivation (mirrored build). Shares packet 740 (system 4)
   // with the Mạch family; claimed for exp (progression.reward) + chân khí (r.zhenqi). docs/PROTOCOL-BE-QUAN.md.
   const biguan = require("./biguan.cjs")({send,save,reward,onChange:refreshAll,onZhenqi:ws=>meridian.qi(ws),zhenqiMultiplier:r=>itemBuffRules.zhenqiMultiplier(r)});
   // Thoại trong game (voice): recorded push-to-talk clips relayed over chat channels. docs/PROTOCOL-THOAI.md.
   const voice = require("./voice.cjs")({send,clients,save});
   // Phúc lợi (điểm danh / quà online / giftcode), read out of the client; see docs/PROTOCOL-WELFARE.md.
-  const welfare = require("./welfare.cjs")({send,save,roles,grant:(r,id,n)=>inventory.grant(r,id,n),mail:economy.mail,
+  const welfare = require("./welfare.cjs")({send,save,roles,grant:grantAs('welfare'),mail:economy.mail,
     onChange:ws=>{sheet(ws);self(ws);inventory.snapshot(ws);inventory.wallet(ws);}});
   // Thành tựu (achievement half of the unified "Thành tựu và danh hiệu" panel). Owns the shared
   // Catalog(570->580)/Info(571->581) packets plus Claim/Search/Compare; see docs/PROTOCOL-THANH-TUU.md.
   const achievements = require("./achievements.cjs")({send,roles,clients,save,
-    grant:(r,id,n)=>inventory.grant(r,id,n),notice,onChange:ws=>inventory.snapshot(ws)});
+    grant:grantAs('achievement'),notice,onChange:ws=>inventory.snapshot(ws)});
   // Trợ Chiến (C 50611-50699): Train quái, Nhật Trình, Thu Lộc, Hành Trang, Ân Oán, general flags.
   // docs/PROTOCOL-TRO-CHIEN.md.
   // Về thành mua thuốc when treo máy runs low on the potions it is set to drink (restock.cjs, LOCAL rules).
@@ -457,7 +465,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     passive.crit += gear.crit || 0; passive.dodge += gear.dodge || 0; passive.mp += gear.mp || 0; passive.pp += gear.sp || 0;
     const active = (id) => (r.combat.buffs[id]?.until || 0) > Date.now();
     // Trang bị tổ hợp (S1214, equip-sets.cjs): the five set effects raise the final stats by a percentage.
-    return itemBuffRules.modify(r, equipSets.apply(r, {
+    return clampStats(itemBuffRules.modify(r, equipSets.apply(r, {
       hp: Math.floor(
         (1000 + (r.level - 1) * 40 + gear.hp + r.points[3] * 8 + passive.hp + meridianAdd[4] + systems[4]) *
           (active(58002) ? 1.25 : 1),
@@ -476,7 +484,15 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
       ),
       crit: Math.floor((r.points[2] + passive.crit + meridianAdd[2] + systems[2])*(status(r,53025)?.8:1)),
       dodge: Math.floor((r.points[2] * 2 + passive.dodge + meridianAdd[3] + systems[3])*(status(r,53023)?.8:1)*(active(58002)?.75:1)),
-    }));
+    })));
+  }
+  // Every stat goes out as an i32 (S113, S212, S822, ...), and a value past it makes the writer throw,
+  // which closes the socket on every login while the piece is worn. Some catalog gear (test pieces such as
+  // Phong Lôi Phù 113901) carries stats in the trillions, so the totals are clamped here.
+  const I32_MAX = 2 ** 31 - 1;
+  function clampStats(s) {
+    for (const k of Object.keys(s)) if (typeof s[k] === 'number') s[k] = Math.max(-I32_MAX, Math.min(I32_MAX, s[k]));
+    return s;
   }
   // Lực chiến (combat power): a single rankable number from the same stats() the server computes,
   // weighted by a LOCAL formula (combat-power.cjs). Used by the ranking "Lực chiến" board so the client
@@ -859,6 +875,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
         k = r.known[skill];
       if (k && k.level < r.level && r.copper >= 100 * k.level) {
         r.copper -= 100 * k.level;
+        ledger.sink(r, 'upgrade', 100 * k.level);
         k.level++;
         save();
         state(ws);

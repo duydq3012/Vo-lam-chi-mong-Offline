@@ -35,6 +35,7 @@ const skills = require('../../data/skills.json');
 const mountModels = require('../../data/mount-models.json');
 const { itemDefinitions, presetTail, fits, bodyPosition } = require('../gameplay/inventory.cjs');
 const equipUpgrade = require('../gameplay/equip-upgrade.cjs');
+const { isBrokenGear } = require('../gameplay/item-rules.cjs');
 const { makeVip, maxMeridian, growMount, learnable, grantable, SKILL_GROUPS, VIP_GEAR } = require('./vip.cjs');
 
 const MONEY_MAX = 1e12;
@@ -353,10 +354,15 @@ function guild(r, b, { roles }) {
   throw new AdminError('Thao tác bang hội không hợp lệ.');
 }
 
+function refuseBroken(d) {
+  if (isBrokenGear(d)) throw new AdminError(`${d.name} (ID ${d.id}) bị lỗi chỉ số quá lớn, không được phát.`);
+}
+
 // Into the bag (stacking like a purchase), or worn directly for character gear.
 function addItem(r, b, { grant }) {
   const d = itemById.get(int(b.itemId, 1, 2 ** 31 - 1, 'Mã vật phẩm'));
   if (!d) throw new AdminError('Không có vật phẩm này trong danh mục.');
+  refuseBroken(d);
   if (b.equip) {
     if (!wearable(d)) throw new AdminError(`${d.name} không phải trang bị nhân vật, không mặc trực tiếp được.`);
     const old = r.inventory.slots.find(it => it.slot === d.position);
@@ -433,6 +439,7 @@ function charGear(r, b) {
   if (!set) throw new AdminError('Không có bộ trang bị này.');
   const rows = set.forRole ? set.forRole(r) : set.rows;
   if (!rows.length) throw new AdminError(`Bộ ${set.name} chưa có trang bị nào trong danh mục.`);
+  rows.forEach(refuseBroken);
   const pending = rows.filter(g => inv.slots.find(it => it.slot === g.position)?.id !== g.id);
   needRoom(r, pending.filter(g => inv.slots.some(it => it.slot === g.position)).length);
   let worn = 0, moved = 0;
@@ -454,6 +461,7 @@ function addMountGear(r, b) {
   if (pieces.some(d => !d)) throw new AdminError('Không có vật phẩm này trong danh mục.');
   if (pieces.some(d => d.kind !== 2 || !(d.position >= CHAR_SLOTS && d.position <= MOUNT_SLOT_MAX)))
     throw new AdminError('Vật phẩm này không phải trang bị thú cưỡi.');
+  pieces.forEach(refuseBroken);
   const pending = pieces.filter(d => m.gear.find(v => v.slot === d.position)?.id !== d.id);
   needRoom(r, pending.filter(d => m.gear.some(v => v.slot === d.position)).length);
   let put = 0, moved = 0;

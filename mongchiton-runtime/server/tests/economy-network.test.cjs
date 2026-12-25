@@ -52,7 +52,8 @@ test('two players trade over the wire; a disconnect cancels the next one', { tim
     assert.equal(got.readUInt16BE(13), 0, 'no mount name');
     assert.equal(got[15], 1); assert.equal(got.readInt32BE(16), 900001); assert.equal(got.readInt32BE(20), 20);
     const paid = bodyOf(await until(() => a.last(877), 'result'));
-    assert.equal(paid[0], 1); assert.equal(paid.readDoubleBE(1), 250);
+    // 250 copper offered arrives less the 5 % trade tax (rounded down): 238.
+    assert.equal(paid[0], 1); assert.equal(paid.readDoubleBE(1), 250 - Math.floor(250 * 0.05));
     await delay(100);
     assert.equal(a.messages.filter(p => idOf(p) === 877).length, 1, 'extra confirms do nothing');
     assert.equal(b.messages.filter(p => idOf(p) === 877).length, 1);

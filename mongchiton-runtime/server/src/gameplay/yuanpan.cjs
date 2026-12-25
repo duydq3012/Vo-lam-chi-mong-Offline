@@ -78,7 +78,8 @@ module.exports = function createYuanpan({ send, save = () => {}, grant = () => f
     const r = ws.role, y = init(r);
     if (!y.waiting || y.o < 0 || y.o >= WHEEL.length) { send(ws, S_CLAIM, (w) => w.u8(0).i32(0)); return; }
     const prize = WHEEL[y.o];
-    const given = grant(r, prize.itemId, 1);
+    // A wheel prize is a random drop: equipment from it rolls a colour (equip-quality.cjs).
+    const given = grant(r, prize.itemId, 1, undefined, d => require('./equip-quality.cjs').roll(d)?.state);
     if (given) y.owned[prize.itemId] = true;
     y.waiting = false; y.o = -1;
     save();

@@ -75,6 +75,11 @@
   td.actions button { padding: 2px 8px; font-size: 12px; }
   .tbl-wrap { max-height: 420px; overflow-y: auto; }
   input.small { width: 74px; }
+  .equip-chip { background: #221d18; color: #e8e0d0; border-radius: 6px; padding: 4px 10px; }
+  .equip-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+  .equip-tip { background: #221d18; color: #fff; border-radius: 8px; padding: 10px 12px; font-size: 13px; }
+  .equip-tip .dim { color: #a89d8b; font-size: 12px; }
+  .equip-tip .head { color: #ff9a18; margin-top: 6px; }
 
   #toast { position: fixed; right: 18px; bottom: 18px; max-width: 460px; display: flex; flex-direction: column; gap: 8px; z-index: 5; }
   #toast div { padding: 10px 14px; border-radius: 8px; border: 1px solid; box-shadow: 0 4px 16px rgba(0,0,0,.08); }
@@ -133,6 +138,8 @@
     <nav class="view-switch inline">
       <button id="view-roles" type="button" class="active">Nhân vật</button>
       <button id="view-config" type="button">Cấu hình server</button>
+      <button id="view-economy" type="button">Kinh tế</button>
+      <button id="view-bots" type="button">Bot</button>
     </nav>
     <span class="spacer"></span>
     <button id="reload" type="button" title="Tải lại danh sách">Làm mới</button>
@@ -150,6 +157,8 @@
     <aside><div id="configs"></div></aside>
     <main id="config-main"><p class="empty">Chọn một cấu hình ở danh sách bên trái.</p></main>
   </div>
+  <main class="hidden" id="economy-layout"></main>
+  <main class="hidden" id="bots-layout"></main>
 </div>
 
 <div id="toast" aria-live="polite"></div>
@@ -770,12 +779,16 @@ async function deleteCharacter(r, confirmName) {
 // --- Cấu hình server ----------------------------------------------------------------------------
 // `cfg` is the open config. Every input writes straight into cfg.value; Kiểm tra/Lưu send it as is.
 // A number field left empty holds NaN, which invalidPath() catches before anything is sent.
-const GROUPS = { drops: 'Rơi đồ', squirrel: 'Sóc Báu', welfare: 'Phúc lợi', giftcodes: 'Giftcode', advanced: 'Nâng cao' };
+const GROUPS = { drops: 'Rơi đồ', squirrel: 'Sóc Báu', welfare: 'Phúc lợi', giftcodes: 'Giftcode', economy: 'Kinh tế', advanced: 'Nâng cao' };
 const LABELS = {
+  stallTax: 'Thuế gian hàng (0.05 = 5%)', tradeTax: 'Thuế giao dịch (0.05 = 5%)', alerts: 'Cảnh báo (0 = tắt)',
+  salePriceOverrides: 'Giá bán NPC (đồng/cái, chưa khóa)', 9318: 'Đĩnh Sắt (9318)', giftcodeMinLevel: 'Cấp tối thiểu nhập giftcode', maxItemStat: 'Chỉ số trang bị coi là lỗi (từ)',
+  hourlyGainCopper: 'Đồng nhận trong 1 giờ từ',transferCopper: 'Chuyển khoản lớn từ', botAccountPrefixes: 'Tiền tố tài khoản bot',
   chance: 'Tỷ lệ quái thường', bossChance: 'Tỷ lệ boss', bossRolls: 'Số lần bốc (boss)', weight: 'Trọng số', count: 'Số lượng',
   minLevel: 'Cấp quái từ', maxLevel: 'Cấp quái đến', bossOnly: 'Chỉ boss', maxPerKill: 'Tối đa mỗi con', protectMs: 'Bảo vệ đồ rơi (ms)',
   despawnMs: 'Đồ biến mất sau (ms)', multiplier: 'Hệ số', category: 'Nhóm', quality: 'Màu', rare: 'Hiếm', level: 'Cấp', title: 'Tiêu đề',
-  body: 'Nội dung', copper: 'Đồng', gold: 'Vàng', items: 'Vật phẩm', expires: 'Hết hạn (YYYY-MM-DD)', maxUses: 'Số lượt tối đa',
+  body: 'Nội dung', paused: 'Tạm dừng bày bán', maxListingsPerBot: 'Số món tối đa mỗi bot',
+  maxPerBot: 'Tối đa mỗi bot', copper: 'Đồng', gold: 'Vàng', items: 'Vật phẩm', expires: 'Hết hạn (YYYY-MM-DD)', maxUses: 'Số lượt tối đa',
   everyMinutes: 'Mỗi (phút)', perDay: 'Số lần/ngày', hot: 'Nổi bật', id: 'Mã', itemId: 'Vật phẩm', name: 'Tên', sect: 'Theo phái',
   money: 'Tiền rơi', base: 'Gốc', perLevel: 'Mỗi cấp', normal: 'Quái thường', boss: 'Boss', pools: 'Nhóm đồ', bands: 'Vùng quái',
   bonus: 'Nhóm thưởng thêm', zones: 'Bản đồ', zoneNames: 'Tên bản đồ', cfgIds: 'Mã quái', excludeCfgIds: 'Quái không rơi đồ',
@@ -783,7 +796,7 @@ const LABELS = {
   active: 'Năng động', box: 'Hộp quà', newbie: 'Quà tân thủ', daily: 'Hằng ngày', tiers: 'Mốc', rewards: 'Phần thưởng',
   reward: 'Phần thưởng', day: 'Ngày', minutes: 'Số phút', logins: 'Mốc đăng nhập', tasks: 'Nhiệm vụ', chests: 'Rương', need: 'Điểm cần',
   score: 'Điểm', max: 'Tối đa', track: 'Loại đếm', tip: 'Gợi ý', pool: 'Danh sách giải', potion: 'Thuốc (hp/mp)', potions: 'Bậc thuốc',
-  gifts: 'Quà', boxes: 'Hộp', codes: 'Mã',
+  gifts: 'Quà', boxes: 'Hộp', codes: 'Mã', white: 'Trắng', blue: 'Lam', green: 'Lục', purple: 'Tím', lines: 'Số dòng thuộc tính cộng thêm',
 };
 const CATEGORIES = { drug: 'Thuốc', material: 'Nguyên liệu', equip: 'Trang bị', task: 'Nhiệm vụ', other: 'Khác' };
 const BOXES = { 3100: 'Thông Lam', 3200: 'Thông Lục', 3300: 'Thông Tím', 3011: 'Hạt vàng 1', 3012: 'Hạt vàng 2', 3013: 'Hạt vàng 3', 3014: 'Hạt vàng 4', 3015: 'Hạt vàng 5' };
@@ -827,6 +840,7 @@ function findSample(key, tree) {
 }
 
 function sampleFor(key) {
+  if (cfg.info.name === 'bot-market' && key === 'items') return { id: catalog.items[0].id, target: 1, price: 1, maxPerBot: 2 };
   return findSample(key, cfg.value) ?? findSample(key, cfg.defaults)
     ?? (key === 'items' || key === 'rewards' ? { id: catalog.items[0].id, count: 1 } : undefined);
 }
@@ -989,6 +1003,25 @@ function dropsSummary() {
         h('td', { text: String(p.items?.length || 0) })))))));
 }
 
+// Equipment of a simulation: colour shares, then sample pieces drawn like the in-game tooltip (on a dark
+// card, or white names would not show).
+function equipReport(result) {
+  const share = n => result.equips ? (n / result.equips * 100).toFixed(1) + '%' : '0%';
+  const name = (text, color) => h('b', { text, style: `color:${color}` });
+  return [
+    h('h3', { text: `Trang bị theo màu (${fmt(result.equips)} món)` }),
+    h('div', { class: 'row' }, result.colours.map(c => h('span', { class: 'equip-chip' }, name(c.name, c.color), ` ${fmt(c.count)} · ${share(c.count)}`))),
+    result.samples.length ? h('h3', { text: `Trang bị mẫu (${result.samples.length})` }) : null,
+    h('div', { class: 'equip-grid' }, result.samples.map(s => h('div', { class: 'equip-tip' },
+      h('div', {}, itemIcon(s), name(s.name, s.color)),
+      h('div', { class: 'dim', text: `Cấp sử dụng ${s.level} · Vị trí: ${s.slot} · Phái: ${s.sect}` }),
+      s.stats.length ? h('div', { class: 'head', text: 'Thuộc tính cơ bản' }) : null,
+      s.stats.map(x => h('div', { text: `${x.label}  +${fmt(x.value)}` })),
+      s.lines.length ? h('div', { class: 'head', text: 'Thuộc tính cộng thêm' }) : null,
+      s.lines.map(x => h('div', { text: `${x.label}  +${fmt(x.value)}`, style: `color:${s.color}` }))))),
+  ].filter(Boolean);
+}
+
 function simulateBox() {
   const num = (value, max) => h('input', { type: 'number', class: 'num-in', value: String(value), min: '1', max: String(max) });
   const level = num(30, 200), kills = num(1000, 100000);
@@ -1007,6 +1040,7 @@ function simulateBox() {
           h('tbody', {}, result.rows.map(row => h('tr', {},
             h('td', {}, itemIcon(findItem(row.id)), row.name), h('td', { class: 'muted', text: CATEGORIES[row.category] || row.category || '' }),
             h('td', { class: 'num', text: fmt(row.times) }), h('td', { class: 'num', text: fmt(row.count) })))))));
+      out.append(...equipReport(result));
     } catch (e) { toast(e.message, false); }
     run.disabled = false;
   });
@@ -1104,6 +1138,23 @@ function jsonEditor() {
   return h('div', {}, problem, area);
 }
 
+// Leveling: hours and days of play to each milestone for the pace being edited (not saved yet).
+function levelingPreview() {
+  const out = h('div');
+  const run = h('button', { type: 'button', class: 'primary', text: 'Xem trước tiến độ' });
+  run.addEventListener('click', async () => {
+    run.disabled = true;
+    try {
+      const { result } = await api('config/leveling/simulate', { pace: cfg.value.pace });
+      out.replaceChildren(h('div', { class: 'cfg-wrap' }, h('table', {},
+        h('tr', {}, ['Cấp', 'Giờ chơi', 'Ngày', 'EXP cần cho cấp này', 'Số quái để lên cấp này'].map(t => h('th', { text: t }))),
+        result.map(r => h('tr', {}, [String(r.level), fmt(r.hours), fmt(r.days), fmt(r.requiredExp), fmt(r.killsForLevel)].map(t => h('td', { text: t })))))));
+    } catch (e) { out.replaceChildren(h('p', { class: 'err', text: e.message })); }
+    run.disabled = false;
+  });
+  return h('div', { class: 'card' }, h('p', { text: 'Thời gian tính cho người chơi đánh quái cùng cấp liên tục; nhiệm vụ và hoạt động là phần EXP còn lại (monsterShare).' }), run, out);
+}
+
 function structuredEditor() {
   const v = cfg.value;
   if (cfg.info.name === 'squirrel' && isObj(v.boxes)) return squirrelEditor();
@@ -1111,6 +1162,7 @@ function structuredEditor() {
   const generic = h('div', { class: 'card' });
   const drawGeneric = () => generic.replaceChildren(Array.isArray(v) ? arrayField({ items: v }, 'items', 'items', 0) : objectFields(v, '', 0));
   drawGeneric();
+  if (cfg.info.name === 'leveling') return h('div', {}, levelingPreview(), generic);
   if (cfg.info.name !== 'drop-rules') return generic;
   // The summary and the full tree edit the same value, so each redraws the other after a change.
   const summary = h('div');
@@ -1221,23 +1273,206 @@ async function openConfig(name) {
   } catch (e) { toast(e.message, false); }
 }
 
+// --- Kinh tế ------------------------------------------------------------------------------------
+const CREATED = { monster: 'Quái (đồng rơi, thưởng hạ quái)', quest: 'Nhiệm vụ', npcSell: 'Bán cho NPC', gift: 'Phúc lợi, quà, thư',
+  activity: 'Phó bản, đấu trường, PK', admin: 'Quản trị', other: 'Khác' };
+const DESTROYED = { npcBuy: 'Mua ở NPC', upgrade: 'Cường hoá, nâng cấp, kỹ năng', repair: 'Sửa trang bị', tax: 'Thuế', guild: 'Bang hội',
+  social: 'Kết hôn, tiệc cưới', activity: 'Hoạt động (đạn pháo)', admin: 'Quản trị', removed: 'Xóa nhân vật', other: 'Khác' };
+const TRANSFERS = { stall: 'Gian hàng', trade: 'Giao dịch', feast: 'Lì xì tiệc cưới' };
+
+function table(heads, rows, empty) {
+  if (!rows.length) return h('p', { class: 'muted', text: empty });
+  return h('div', { class: 'tbl-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, heads.map(([text, num]) => h('th', { class: num ? 'num' : '', text })))),
+    h('tbody', {}, rows.map(cells => h('tr', {}, cells.map((c, i) => h('td', { class: heads[i][1] ? 'num' : '' }, c)))))));
+}
+const roleLink = r => h('span', { class: 'inline' },
+  h('button', { type: 'button', text: r.name, onclick: () => { showView('roles'); openRole(r.id); } }),
+  r.bot ? h('span', { class: 'badge warn', text: 'Bot' }) : null);
+
+// One row per source or sink, today next to the sum of every kept day.
+function flowTable(days, key, names) {
+  const today = days[0] || {}, sum = {};
+  for (const d of days) for (const [k, n] of Object.entries(d[key])) sum[k] = (sum[k] || 0) + n;
+  const rows = Object.keys(sum).sort((a, b) => sum[b] - sum[a])
+    .map(k => [names[k] || k, fmt(today[key]?.[k]), fmt(sum[k])]);
+  return table([['Khoản'], ['Ngày mới nhất', true], [`Cộng ${days.length} ngày`, true]], rows, 'Chưa có số liệu.');
+}
+
+function renderEconomy(data) {
+  const { days, totals, alerts } = data;
+  const card = (title, ...body) => h('div', { class: 'card' }, h('h2', { text: title }), ...body);
+  const moved = (d, key) => Object.values(d.transfers).reduce((n, t) => n + t[key], 0);
+  $('economy-layout').replaceChildren(
+    h('div', { class: 'stats' },
+      stat('Tổng đồng đang giữ', fmt(totals.copper)), stat('Trong đó bot giữ', fmt(totals.botCopper)),
+      stat('Trong kho Thủ Khố', fmt(totals.depot)), stat('Quỹ bang (ngoài tổng)', fmt(totals.guildFunds)),
+      stat('Nhân vật', fmt(totals.roles)),
+      stat('Thuế gian hàng / giao dịch', `${+(data.tax.stall * 100).toFixed(2)}% / ${+(data.tax.trade * 100).toFixed(2)}%`)),
+    h('div', { class: 'note', text: 'Luật riêng của server này. Số liệu theo ngày của máy chủ, giữ 30 ngày, ghi ra đĩa mỗi 30 giây. Sửa thuế và ngưỡng cảnh báo ở "Cấu hình server" → Kinh tế.' }),
+    card('Theo ngày', table([['Ngày'], ['Tạo ra', true], ['Tiêu huỷ', true], ['Chênh lệch', true], ['Đã chuyển giữa người chơi', true], ['Số lần', true], ['Thuế', true]],
+      days.map(d => [d.date, fmt(d.createdTotal), fmt(d.destroyedTotal), fmt(d.createdTotal - d.destroyedTotal),
+        fmt(moved(d, 'volume')), fmt(moved(d, 'count')), fmt(d.destroyed.tax)]), 'Chưa có số liệu.')),
+    card('Đồng được tạo ra theo nguồn', flowTable(days, 'created', CREATED)),
+    card('Đồng bị tiêu huỷ', flowTable(days, 'destroyed', DESTROYED)),
+    card('Chuyển giữa người chơi', table([['Ngày'], ['Kênh'], ['Số lần', true], ['Khối lượng', true], ['Thuế', true]],
+      days.flatMap(d => Object.entries(d.transfers).map(([k, t]) => [d.date, TRANSFERS[k] || k, fmt(t.count), fmt(t.volume), fmt(t.tax)])),
+      'Chưa có giao dịch nào.')),
+    card('20 nhân vật giàu nhất', table([['Nhân vật'], ['Tài khoản'], ['Cấp', true], ['Đồng trong túi', true], ['Đồng trong kho', true]],
+      data.top.map(r => [roleLink(r), r.account, String(r.level), fmt(r.copper), fmt(r.depot)]), 'Chưa có nhân vật.')),
+    card('Giá niêm yết ở gian hàng đang mở', table([['Vật phẩm'], ['Số gian', true], ['Tổng số lượng', true], ['Giá trung bình một món', true]],
+      data.stall.map(s => [s.name, fmt(s.listings), fmt(s.count), fmt(s.average)]), 'Chưa có món nào bày bán bằng đồng.')),
+    card(`Nhận nhiều đồng trong 1 giờ (từ ${fmt(alerts.hourlyGainCopper)})`,
+      alerts.hourlyGainCopper ? table([['Nhân vật'], ['Tài khoản'], ['Nhận trong 1 giờ', true], ['Đang giữ', true]],
+        alerts.hourly.map(r => [roleLink(r), r.account, fmt(r.gained), fmt(r.copper + r.depot)]), 'Không có cảnh báo.')
+        : h('p', { class: 'muted', text: 'Cảnh báo đang tắt.' })),
+    card(`Chuyển khoản lớn (từ ${fmt(alerts.transferCopper)})`, table([['Lúc'], ['Kênh'], ['Người trả'], ['Người nhận'], ['Số đồng', true]],
+      alerts.transfers.map(t => [when(t.at), TRANSFERS[t.kind] || t.kind, t.fromName, t.toName, fmt(t.amount)]),
+      alerts.transferCopper ? 'Không có cảnh báo.' : 'Cảnh báo đang tắt.')),
+    card('Nhận Đĩnh Sắt / tpoint từ người chơi khác', table([['Lúc'], ['Kênh'], ['Người gửi'], ['Người nhận'], ['Loại'], ['Số lượng', true]],
+      alerts.received.map(t => [when(t.at), TRANSFERS[t.kind] || t.kind, t.fromName, t.toName, t.what === 'iron' ? 'Đĩnh Sắt' : 'TPoint', fmt(t.amount)]),
+      'Không có cảnh báo.')));
+}
+
+async function loadEconomy() {
+  try { renderEconomy(await api('economy')); }
+  catch (e) { toast(e.message, false); }
+}
+
+// --- Bot ----------------------------------------------------------------------------------------
+// The plan form is a draft of the `bot-market` config, kept across seed/recall reloads until saved.
+let botData = null, botPlan = null, botSaved = '';
+const seedForm = { itemId: 0, count: 10, quality: '', bots: '' };
+const BOT_COLOURS = [['', 'Mặc định'], ['1', 'Trắng'], ['2', 'Lam'], ['3', 'Lục'], ['4', 'Tím']];
+const colourName = q => BOT_COLOURS.find(([v]) => v === String(q))?.[1] || '';
+const planDirty = () => !!botPlan && JSON.stringify(botPlan) !== botSaved;
+const botItem = (id, name) => h('span', {}, itemIcon(findItem(id)), name);
+
+async function botAction(route, body, confirmText) {
+  if (confirmText && !confirm(confirmText)) return;
+  try {
+    const data = await api('bots/' + route, body);
+    toast(data.message);
+    await loadBots();
+  } catch (e) { toast(e.message, false); }
+}
+
+function botPlanCard() {
+  const box = h('div', { class: 'card' });
+  const draw = () => {
+    const save = async () => {
+      const bad = invalidPath(botPlan);
+      if (bad !== null) return toast(`Ô số còn bỏ trống: ${bad}`, false);
+      try {
+        const data = await api('config/bot-market', { value: botPlan });
+        botPlan = data.value; botSaved = JSON.stringify(data.value);
+        if (cfg?.info.name === 'bot-market' && !dirty()) { cfg = null; $('config-main').replaceChildren(); }
+        toast(data.message); draw();
+      } catch (e) { toast(e.errors ? e.errors.join(' ') : e.message, false); }
+    };
+    box.replaceChildren(h('h2', { text: 'Kế hoạch bày bán' }),
+      h('div', { class: 'row' },
+        h('label', {}, h('input', { type: 'checkbox', checked: botPlan.paused, onchange: e => { botPlan.paused = e.target.checked; } }), ' Tạm dừng bày bán'),
+        h('span', { text: 'Số món tối đa mỗi bot' }), numberInput(botPlan, 'maxListingsPerBot')),
+      table([['Vật phẩm'], ['Số món cần có trên chợ'], ['Giá mỗi cái (đồng)'], ['Tối đa mỗi bot'], ['']],
+        botPlan.items.map((row, i) => [itemInput(row, 'id'), numberInput(row, 'target'), numberInput(row, 'price'), numberInput(row, 'maxPerBot'),
+          h('button', { type: 'button', class: 'danger', text: 'Xóa', onclick: () => { botPlan.items.splice(i, 1); draw(); } })]),
+        'Chưa có món nào trong kế hoạch.'),
+      h('div', { class: 'row' },
+        h('button', { type: 'button', text: '+ Thêm dòng', onclick: () => pickItem(d => { botPlan.items.push({ id: d.id, target: 1, price: 1, maxPerBot: 2 }); draw(); }) }),
+        h('button', { type: 'button', class: 'primary', text: 'Lưu kế hoạch', onclick: save })),
+      h('p', { class: 'muted', text: 'Bot chỉ bán bằng đồng. Bot đọc kế hoạch này định kỳ.' }));
+  };
+  draw();
+  return box;
+}
+
+function botSeedCard() {
+  const quality = h('select', { onchange: e => { seedForm.quality = e.target.value; } },
+    BOT_COLOURS.map(([v, t]) => h('option', { value: v, text: t, selected: v === seedForm.quality })));
+  const count = h('input', { type: 'number', class: 'num-in', min: '1', max: '10000', value: String(seedForm.count), oninput: e => { seedForm.count = e.target.value; } });
+  const bots = h('input', { type: 'number', class: 'num-in', min: '1', placeholder: 'tự động', value: String(seedForm.bots), oninput: e => { seedForm.bots = e.target.value; } });
+  const send = () => botAction('seed', { itemId: seedForm.itemId, count: Number(seedForm.count),
+    ...(seedForm.quality ? { quality: Number(seedForm.quality) } : {}), ...(seedForm.bots ? { bots: Number(seedForm.bots) } : {}) });
+  return h('div', { class: 'card' }, h('h2', { text: 'Phát hàng cho bot' }),
+    h('div', { class: 'row' }, h('span', { text: 'Mã vật phẩm' }), itemInput(seedForm, 'itemId')),
+    h('div', { class: 'row' }, h('span', { text: 'Số lượng' }), count, h('span', { text: 'Màu' }), quality, h('span', { text: 'Số bot' }), bots,
+      h('button', { type: 'button', class: 'primary', text: 'Phát', onclick: send })),
+    h('p', { class: 'muted', text: 'Chia đều cho các bot ngẫu nhiên, ưu tiên bot đang online, bỏ qua bot đầy túi. Màu chỉ dùng cho trang bị.' }));
+}
+
+// Bag and stall of one bot, built only when opened.
+function botStock(bot) {
+  const el = h('details', {}, h('summary', { text: `Túi ${bot.bag.length} · Gian ${bot.stall.rows.length}` }));
+  let built = false;
+  el.addEventListener('toggle', () => {
+    if (built || !el.open) return;
+    built = true;
+    el.append(h('h3', { text: `Gian hàng ${bot.stall.name}` }),
+      table([['Vật phẩm'], ['Số lượng', true], ['Màu'], ['Giá (đồng)', true], ['Bày lúc']],
+        bot.stall.rows.map(r => [botItem(r.id, r.name), fmt(r.count), colourName(r.quality), fmt(r.copper), when(r.listedAt)]), 'Gian hàng trống.'),
+      h('h3', { text: 'Túi đồ' }),
+      table([['Vật phẩm'], ['Số lượng', true], ['Màu'], ['Khóa']],
+        bot.bag.map(r => [botItem(r.id, r.name), fmt(r.count), colourName(r.quality), r.bound ? 'Khóa' : '']), 'Túi trống.'));
+  });
+  return el;
+}
+
+function renderBots() {
+  const { totals, items, bots } = botData;
+  const card = (title, ...body) => h('div', { class: 'card' }, h('h2', { text: title }), ...body);
+  $('bots-layout').replaceChildren(
+    h('div', { class: 'stats' }, stat('Bot', fmt(totals.bots)), stat('Đang online', fmt(totals.online)),
+      stat('Đồng bot đang giữ', fmt(totals.copper)), stat('Món đang bày bán', fmt(totals.listings))),
+    botPlanCard(),
+    botSeedCard(),
+    card('Theo vật phẩm',
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'danger', text: 'Thu hồi tất cả gian hàng bot', disabled: !totals.listings,
+        onclick: () => botAction('recall', {}, 'Gỡ toàn bộ hàng bot đang bày? Bot sẽ bày lại theo kế hoạch nếu chưa tạm dừng.') })),
+      table([['Vật phẩm'], ['Trong túi', true], ['Số món bày', true], ['Số lượng bày', true], ['Giá TB mỗi cái', true], ['Bán cho người chơi hôm nay', true], ['Tổng đã bán', true], ['']],
+        items.map(r => [botItem(r.id, r.name), fmt(r.held), fmt(r.listings), fmt(r.listed), fmt(r.averagePrice), fmt(r.soldToday), fmt(r.soldTotal),
+          r.listings ? h('button', { type: 'button', class: 'danger', text: 'Thu hồi', onclick: () => botAction('recall', { itemId: r.id }, `Gỡ mọi món ${r.name} bot đang bày?`) }) : '']),
+        'Bot chưa có vật phẩm nào.')),
+    card('Theo bot', table([['Nhân vật'], ['Tài khoản'], ['Cấp', true], ['Trạng thái'], ['Bản đồ', true], ['Đồng', true], ['Túi và gian hàng']],
+      bots.map(b => [roleLink({ id: b.id, name: b.name }), b.account, String(b.level), b.online ? 'Online' : 'Offline', String(b.scene ?? ''), fmt(b.copper), botStock(b)]),
+      'Chưa có nhân vật bot nào.')));
+}
+
+async function loadBots() {
+  try {
+    const data = await api('bots');
+    if (!planDirty()) {
+      botPlan = (await api('config/bot-market')).value;
+      botSaved = JSON.stringify(botPlan);
+    }
+    botData = data;
+    renderBots();
+  } catch (e) { toast(e.message, false); }
+}
+
 function showView(next) {
   view = next;
-  for (const v of ['roles', 'config']) {
+  for (const v of ['roles', 'config', 'economy', 'bots']) {
     $(`${v}-layout`).classList.toggle('hidden', v !== next);
     $(`view-${v}`).classList.toggle('active', v === next);
   }
   if (next === 'config') loadConfigs();
+  if (next === 'economy') loadEconomy();
+  if (next === 'bots') loadBots();
 }
 
 $('view-roles').addEventListener('click', () => showView('roles'));
 $('view-config').addEventListener('click', () => showView('config'));
-window.addEventListener('beforeunload', e => { if (dirty()) e.preventDefault(); });
+$('view-economy').addEventListener('click', () => showView('economy'));
+$('view-bots').addEventListener('click', () => showView('bots'));
+window.addEventListener('beforeunload', e => { if (dirty() || planDirty()) e.preventDefault(); });
 
 $('login-form').addEventListener('submit', e => { e.preventDefault(); token = $('token').value.trim(); start(); });
 $('logout').addEventListener('click', () => logout());
 $('reload').addEventListener('click', () => {
   if (view === 'config') { loadConfigs(); if (cfg) openConfig(cfg.info.name); return; }
+  if (view === 'economy') return loadEconomy();
+  if (view === 'bots') return loadBots();
   loadRoles().catch(e => toast(e.message, false)); if (current) openRole(current.id);
 });
 $('search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => loadRoles().catch(e => toast(e.message, false)), 250); });

@@ -132,7 +132,7 @@ module.exports = function createBiguan({
       zhenqi = (base.zhenqi + pillZhenqi(r, from, to)) * mult;
     // Cultivation reward goes through the existing paths: exp via progression.reward (handles
     // leveling), chân khí into r.zhenqi.now the way meridian/weapon spend and refill it.
-    if (exp > 0) reward(r, exp, 0);
+    if (exp > 0) reward(r, exp, 0, 'afk');
     if (zhenqi > 0)
       r.zhenqi.now = Math.min(r.zhenqi.max, (r.zhenqi.now || 0) + zhenqi);
     // Reset the accumulator: the next seclusion session starts now.

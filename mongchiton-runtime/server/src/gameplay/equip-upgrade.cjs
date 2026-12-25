@@ -15,6 +15,8 @@
 const cfg = require("../../data/equip-upgrade.json");
 const defsList = require("./inventory.cjs").itemDefinitions;
 const defsById = new Map(defsList.map((d) => [d.id, d]));
+const equipQuality = require("./equip-quality.cjs");
+const ledger = require("../monitoring/economy.cjs");
 
 // Equip packet family (chunk-XO7GRDPU `e`), shared with tuteng.cjs (engrave op 14).
 const C_INFO = 700;       // u8 op · i16 slot · i32 extra
@@ -103,7 +105,6 @@ const cum = (arr, n) => { let s = 0; for (let i = 0; i < n && i < arr.length; i+
 // is a separate flag added to the COMBAT star count, not to this (the strengthen flow tracks level here).
 const starLevel = (it) => (Array.isArray(it?.stars) ? it.stars.filter((s) => s > 0).length : 0);
 const setStarLevel = (it, level) => { if (level > 0) it.stars = Array(level).fill(1); else delete it.stars; };
-const gradeOf = (d) => d?.limitGrade || d?.grade || 1;
 
 // Bows and Động Tiêu carry position 19 in the original S240 but are the weapon panel's items, used up by
 // weapon.use (inventory.cjs routes their C261 there); they are never worn, so never forged here.
@@ -320,6 +321,7 @@ module.exports = function createEquipUpgrade({
       rate = Math.min(10000, rate + lucky * cfg.strengthen.luckyBoost);
     }
     r.copper -= copper;
+    ledger.sink(r, "upgrade", copper);
     spend(r, spec.material, need);
     if (lucky > 0) spend(r, cfg.strengthen.luckyItem, lucky);
     const ok = Math.floor(random() * 10000) < rate;
@@ -349,16 +351,11 @@ module.exports = function createEquipUpgrade({
   const upgradeName = (op) => op === OP_STRENGTHEN ? "Cường hóa" : op === OP_INNATE ? "Thiên sinh" : op === OP_ASCEND ? "Thăng cấp" : "Nâng cấp";
 
   // ---- Tẩy luyện (reroll opts): roll -> S723 Confirm -> C708 Agree ------------------------------
-  function rollOpts(d) {
-    const rr = cfg.reroll, grade = gradeOf(d), scale = 1 + grade * rr.gradeScale;
+  // `floor`: a piece whose colour was rolled keeps at least that colour's line count (LOCAL).
+  function rollOpts(d, floor = 0) {
+    const rr = cfg.reroll;
     const n = rr.lines.min + Math.floor(random() * (rr.lines.max - rr.lines.min + 1));
-    const types = rr.types.slice(), out = [];
-    for (let i = 0; i < n && types.length; i++) {
-      const type = types.splice(Math.floor(random() * types.length), 1)[0];
-      const [lo, hi] = rr.valueByType[type] || [1, 1];
-      out.push({ type, val: Math.max(1, Math.round((lo + random() * (hi - lo)) * scale)) });
-    }
-    return out;
+    return equipQuality.rollLines(d, Math.max(n, floor), random);
   }
   function optMax(type) {
     const rr = cfg.reroll, [, hi] = rr.valueByType[type] || [1, 1];
@@ -376,8 +373,9 @@ module.exports = function createEquipUpgrade({
     if (bagCount(r, rr.material) < rr.materialCount) { notice(ws, `Không đủ ${rr.materialName} (cần ${rr.materialCount}).`); result(ws, OP_REROLL, 0, slot); return; }
     if ((r.copper || 0) < rr.copper) { notice(ws, `Không đủ đồng (cần ${rr.copper.toLocaleString("vi-VN")}).`); result(ws, OP_REROLL, 0, slot); return; }
     r.copper -= rr.copper;
+    ledger.sink(r, "upgrade", rr.copper);
     spend(r, rr.material, rr.materialCount);
-    const fresh = rollOpts(defsById.get(it.id));
+    const fresh = rollOpts(defsById.get(it.id), it.quality ? equipQuality.linesFor(it.quality) : 0);
     ws.equipReroll = { slot, id: it.id, opts: fresh };
     save();
     confirm(ws, slot, it.opts || [], fresh);

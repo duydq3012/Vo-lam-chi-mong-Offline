@@ -4,6 +4,7 @@
 // per-item storage (`cvType` / `cvVal`) is in the ItemStore reader in chunk-LTSCT4IL.
 // See docs/PROTOCOL-DO-DANG.md.
 const data = require("../../../resolved-data/client-data/tuteng.json");
+const ledger = require("../monitoring/economy.cjs");
 const text = data.text || {};
 // The engrave panel's own Vietnamese strings live with the equip module's text table.
 const equipText = require("../../../resolved-data/client-data/equip.json").text || {};
@@ -248,6 +249,7 @@ module.exports = function createTuteng({
     if ((r.copper || 0) < c.copper)
       return "Không đủ đồng (cần " + c.copper + ").";
     r.copper -= c.copper;
+    ledger.sink(r, "upgrade", c.copper);
     spend(r, MAT_TOTEM, c.count);
     if (protect) spend(r, MAT_SOUL, 1);
     const roll = Math.floor(random() * 10000);

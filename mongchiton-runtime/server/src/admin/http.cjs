@@ -14,7 +14,8 @@ const crypto = require('node:crypto');
 const { Limiter } = require('../auth/limiter.cjs');
 const { hashPassword, validPassword, PASSWORD_MIN, PASSWORD_MAX } = require('../auth/accounts.cjs');
 const { requiredExp, MAX_LEVEL } = require('../gameplay/progression.cjs');
-const { itemDefinitions } = require('../gameplay/inventory.cjs');
+const { itemDefinitions, presetTail, qualityOf } = require('../gameplay/inventory.cjs');
+const equipQuality = require('../gameplay/equip-quality.cjs');
 const skills = require('../../data/skills.json');
 const mountModels = require('../../data/mount-models.json');
 const growth = require('../gameplay/mount-growth.cjs');
@@ -25,6 +26,11 @@ const { ACTIONS, AdminError, int, TRAINING_STANCES, upgradeItems, kungfuSummary,
 const { grantable, SKILL_GROUPS } = require('./vip.cjs');
 const settings = require('../config/store.cjs');
 const { validate: checkConfig } = require('../config/validate.cjs');
+const defaultLedger = require('../monitoring/economy.cjs');
+const economyRules = require('../../data/economy.json');
+const { itemName: listedItemName } = require('../gameplay/economy-wire.cjs');
+const { isBot } = require('../monitoring/bot-accounts.cjs');
+const { createBots } = require('./bots.cjs');
 
 const PAGE = path.join(__dirname, '../../public/admin.html');
 const MIN_TOKEN = 16;
@@ -37,12 +43,41 @@ const skillById = new Map(skills.map(s => [s.id, s]));
 const itemById = new Map(itemDefinitions.map(d => [d.id, d]));
 // Icon URL (every catalog item has its small icon in the mirror) and the client's quality colour.
 const itemAssets = require('../data/items.cjs');
-const itemLook = d => ({ iconUrl: itemAssets.iconUrl(d), color: d?.quality ? itemAssets.assets.qualityColors[d.quality] : '' });
+const itemLook = (d, quality = d?.quality) => ({ iconUrl: itemAssets.iconUrl(d), color: quality ? itemAssets.assets.qualityColors[quality] : '' });
+
+// Drop simulator: equipment as the game's tooltip words it (labels from the client's own strings).
+const COLOUR_NAMES = { 1: 'Trắng', 2: 'Lam', 3: 'Lục', 4: 'Tím' };
+const SLOT_NAMES = { 1: 'Vũ khí', 2: 'Vũ khí thú cưỡi', 3: 'Áo', 4: 'Tay', 5: 'Đai', 6: 'Giày', 7: 'Nón', 8: 'Liên', 9: 'Nhẫn', 10: 'Trạc',
+  11: 'Bội', 12: 'Bào', 13: 'Đặc biệt', 14: 'Thần khí', 17: 'Du Long Đao', 18: 'Hiên Viên Kiếm', 19: 'Cung', 21: 'Yên', 22: 'Dây cương', 23: 'Bàn đạp', 24: 'Vó sắt' };
+const SECT_NAMES = ['Không giới hạn', 'Thiếu Lâm', 'Toàn Chân', 'Cổ Mộ', 'Đào Hoa', 'Bạch Đà', 'Minh Giáo'];
+const BASE_STATS = [['attack', 'Công'], ['defence', 'Phòng'], ['crit', 'Bạo'], ['dodge', 'Né'], ['hp', 'Sinh lực'], ['mp', 'Nội lực'], ['sp', 'Thể lực'],
+  ['attackSpeed', 'Tốc độ đánh'], ['moveSpeed', 'Tốc độ di chuyển']];
+const LINE_LABELS = { 1: 'Công', 2: 'Phòng', 3: 'Bạo', 4: 'Né', 7: 'Sinh lực', 8: 'Nội lực', 9: 'Thể lực' };
+// Samples shown: the rare colours first, a few of the common ones; spare places go in the same order.
+const SAMPLE_MAX = 20, SAMPLE_QUOTA = { 4: 8, 3: 6, 2: 3, 1: 3 }, SAMPLE_ORDER = [4, 3, 2, 1];
+function equipSample(d, drop) {
+  const quality = drop.quality;
+  return {
+    id: d.id, name: d.name, quality, color: itemAssets.assets.qualityColors[quality], iconUrl: itemAssets.iconUrl(d),
+    level: d.limitGrade ?? 1, slot: SLOT_NAMES[d.position] || `Ô ${d.position}`, sect: SECT_NAMES[d.party || 0] || `Phái ${d.party}`,
+    stats: BASE_STATS.filter(([k]) => d[k]).map(([k, label]) => ({ label, value: d[k] })),
+    lines: [...presetTail(d).opts || [], ...drop.instance?.opts || []].slice(0, equipQuality.MAX_LINES)
+      .map(o => ({ type: o.type, label: LINE_LABELS[o.type] || `Thuộc tính ${o.type}`, value: o.val })),
+  };
+}
+function pickSamples(byColour) {
+  const take = new Map(SAMPLE_ORDER.map(q => [q, Math.min(SAMPLE_QUOTA[q], byColour.get(q).length)]));
+  let spare = SAMPLE_MAX - [...take.values()].reduce((a, b) => a + b, 0);
+  for (const q of SAMPLE_ORDER) { const more = Math.min(spare, byColour.get(q).length - take.get(q)); take.set(q, take.get(q) + more); spare -= more; }
+  return SAMPLE_ORDER.flatMap(q => byColour.get(q).slice(0, take.get(q)));
+}
 
 module.exports = function createAdmin({
   token, allowRemote = false, local = false, roles, save, flush, init, grant, online, refresh, kick, notice,
-  transfer, landing, scenes, accounts, createRole, removeRole, log = console.log,
+  transfer, landing, scenes, accounts, createRole, removeRole, log = console.log, ledger = defaultLedger,
+  recall, random,
 }) {
+  const bots = createBots({ roles, online, save, flush, init, grant, recall, refresh, ledger, random });
   const open = local === true && !allowRemote;
   const hasToken = typeof token === 'string' && token.length >= MIN_TOKEN;
   const enabled = open || hasToken;
@@ -77,7 +112,7 @@ module.exports = function createAdmin({
   }
   function itemRow(it) {
     const d = itemById.get(it.id);
-    return { slot: it.slot, id: it.id, count: it.count || 1, name: d?.name || `#${it.id}`, kind: d?.kind ?? 1, position: d?.position || 0, icon: d ? d.iconBig ?? d.icon : 0, ...itemLook(d) };
+    return { slot: it.slot, id: it.id, count: it.count || 1, name: d?.name || `#${it.id}`, kind: d?.kind ?? 1, position: d?.position || 0, icon: d ? d.iconBig ?? d.icon : 0, ...itemLook(d, qualityOf(it)) };
   }
   // The guild this character belongs to, read the same way guild.cjs reads it.
   function guildOf(r) {
@@ -166,6 +201,7 @@ module.exports = function createAdmin({
     init(r);
     const ws = online(r), ctx = { roles, grant, relogin: false };
     let message;
+    const heldBefore = defaultLedger.holding(r);
     if (action === 'teleport') {
       const scene = int(b.scene, 1, 2 ** 31 - 1, 'Bản đồ');
       if (!scenes.has(scene)) throw new AdminError('Không có bản đồ này.');
@@ -196,6 +232,8 @@ module.exports = function createAdmin({
       message = spec.run(r, b, ctx);
       if (!spec.live) ctx.relogin = true;
     }
+    const change = defaultLedger.holding(r) - heldBefore;
+    if (change > 0) ledger.source(r, 'admin', change); else ledger.sink(r, 'admin', -change);
     save();
     await flush();
     const safe = { ...b }; if ('password' in safe) safe.password = '***';
@@ -253,6 +291,49 @@ module.exports = function createAdmin({
       (own ? (founder ? `; bang ${own.name} do nhân vật này lập nên đã giải tán` : `; đã rút khỏi bang ${own.name}`) : '') + '.';
   }
 
+  // --- economy (server/src/monitoring/economy.cjs) ----------------------------------------------
+  const holder = r => ({ id: r.id, name: r.name, account: r.account, level: r.level || 1, copper: r.copper || 0, depot: r.depot?.copper || 0, bot: isBot(r) });
+  // Listed price per piece of every item in the open stalls (copper listings only), most listed first.
+  function stallPrices(all) {
+    const items = new Map();
+    for (const r of all) for (const row of r.stall?.rows || []) {
+      if (!(row.copper > 0) || !(row.item?.count > 0)) continue;
+      const t = items.get(row.item.id) || { id: row.item.id, listings: 0, count: 0, copper: 0, unitSum: 0 };
+      t.listings++; t.count += row.item.count; t.copper += row.copper; t.unitSum += row.copper / row.item.count;
+      items.set(row.item.id, t);
+    }
+    return [...items.values()].sort((a, b) => b.listings - a.listings || b.copper - a.copper).slice(0, 30)
+      .map(({ unitSum, ...t }) => ({ ...t, name: listedItemName(t.id), average: Math.round(unitSum / t.listings) }));
+  }
+  function economy() {
+    ledger.sweep();
+    const { days, large, watched, hourly } = ledger.summary();
+    const all = roles(), byId = new Map(all.map(r => [r.id, r]));
+    const totals = { roles: all.length, copper: 0, botCopper: 0, depot: 0, guildFunds: 0 };
+    for (const r of all) {
+      const held = defaultLedger.holding(r);
+      totals.copper += held;
+      totals.depot += r.depot?.copper || 0;
+      totals.guildFunds += r.guildData?.copper || 0;
+      if (isBot(r)) totals.botCopper += held;
+    }
+    const gainLimit = economyRules.alerts?.hourlyGainCopper || 0;
+    return {
+      days, totals,
+      top: [...all].sort((a, b) => defaultLedger.holding(b) - defaultLedger.holding(a)).slice(0, 20).map(holder),
+      stall: stallPrices(all),
+      tax: { stall: economyRules.stallTax, trade: economyRules.tradeTax },
+      alerts: {
+        hourlyGainCopper: gainLimit,
+        transferCopper: economyRules.alerts?.transferCopper || 0,
+        hourly: gainLimit ? hourly.filter(v => v.gained >= gainLimit && byId.has(v.roleId))
+          .sort((a, b) => b.gained - a.gained).slice(0, 50).map(v => ({ ...holder(byId.get(v.roleId)), gained: v.gained })) : [],
+        transfers: large,
+        received: watched,
+      },
+    };
+  }
+
   // --- server settings (server/src/config) ------------------------------------------------------
   const CONFIG_LIMIT = 4 * 1024 * 1024;
   const configCtx = () => ({ items: itemById });
@@ -289,15 +370,25 @@ module.exports = function createAdmin({
     const band = bands.find(x => level >= x.minLevel && level <= x.maxLevel && normalOf(x));
     const cfgId = boss ? [...bossIds][0] : (band ? normalOf(band) : 0);
     const totals = new Map();
-    let money = 0, items = 0;
+    let money = 0, items = 0, equips = 0;
+    const colours = new Map(SAMPLE_ORDER.map(q => [q, 0])), samples = new Map(SAMPLE_ORDER.map(q => [q, []]));
     for (let i = 0; i < kills; i++) for (const d of dropSim.roll({ cfgId, level }, party ? { party } : null)) {
       if (d.itemId === -1) { money += d.count; continue; }
       items += d.count;
+      const def = itemById.get(d.itemId);
+      if (def?.kind === 2) {
+        // The same roll as a real kill (drops.roll); catalog-coloured pieces count under their colour.
+        const colour = Math.min(4, Math.max(1, d.quality || 1));
+        equips += d.count; colours.set(colour, colours.get(colour) + d.count);
+        if (samples.get(colour).length < SAMPLE_MAX) samples.get(colour).push(equipSample(def, { ...d, quality: colour }));
+      }
       const t = totals.get(d.itemId) || { id: d.itemId, name: itemById.get(d.itemId)?.name || `#${d.itemId}`, category: d.category, times: 0, count: 0 };
       t.times++; t.count += d.count; totals.set(d.itemId, t);
     }
     return { level, kills, boss, band: boss ? 'Boss' : band?.name || '(không thuộc vùng nào)', money, items,
-      rows: [...totals.values()].sort((a, b) => b.times - a.times) };
+      rows: [...totals.values()].sort((a, b) => b.times - a.times),
+      equips, colours: [1, 2, 3, 4].map(q => ({ quality: q, name: COLOUR_NAMES[q], color: itemAssets.assets.qualityColors[q], count: colours.get(q) })),
+      samples: pickSamples(samples) };
   }
   async function configApi(req, route, ip, json) {
     if (req.method === 'GET' && route === 'config') return json({ ok: true, configs: settings.registry.list.map(configInfo) });
@@ -310,7 +401,9 @@ module.exports = function createAdmin({
     }
     if (req.method === 'GET' && m[3]) return json({ ok: true, value: settings.version(name, Number(m[3])) });
     if (req.method === 'POST' && m[2] === 'simulate') {
-      if (name !== 'drop-rules') throw new AdminError('Chỉ mô phỏng được rơi đồ.');
+      // Leveling: hours/days to each milestone for the posted pace (or the live one), nothing saved.
+      if (name === 'leveling') { const b = await body(req); return json({ ok: true, result: require('../gameplay/progression.cjs').preview(b?.pace || settings.get('leveling').pace) }); }
+      if (name !== 'drop-rules') throw new AdminError('Chỉ mô phỏng được rơi đồ và tiến độ lên cấp.');
       return json({ ok: true, result: simulate(await body(req)) });
     }
     if (req.method === 'POST' && m[2] === 'reset') {
@@ -350,6 +443,20 @@ module.exports = function createAdmin({
         const q = String(new URL(req.url, 'http://x').searchParams.get('q') || '').trim().toLowerCase();
         const list = roles().filter(r => !q || String(r.id) === q || r.name.toLowerCase().includes(q) || String(r.account).toLowerCase().includes(q));
         return json({ ok: true, total: list.length, roles: list.slice(0, 200).map(summary) });
+      }
+      if (req.method === 'GET' && route === 'economy') return json({ ok: true, ...economy() });
+      if (req.method === 'GET' && route === 'bots') return json({ ok: true, ...bots.list() });
+      if (req.method === 'POST' && route === 'bots/seed') {
+        const result = await bots.seed(await body(req));
+        log(`[admin] ${ip} bots-seed item=${result.itemId} count=${result.count} quality=${result.quality} roles=${result.given.map(v => v.id).join(',')}`);
+        return json({ ok: true, message: `Đã phát ${result.count} × ${result.name} cho ${result.given.length} bot.` +
+          (result.missing ? ` Còn ${result.missing} chưa phát được vì túi bot đầy.` : ''), ...result });
+      }
+      if (req.method === 'POST' && route === 'bots/recall') {
+        const result = await bots.recall(await body(req));
+        log(`[admin] ${ip} bots-recall rows=${result.rows} mailed=${result.mailed}`);
+        return json({ ok: true, message: `Đã thu ${result.rows} món khỏi gian hàng bot` +
+          (result.mailed ? ` (${result.mailed} món gửi qua thư vì túi đầy)` : '') + '.', ...result });
       }
       if (route === 'config' || route.startsWith('config/')) {
         if (await configApi(req, route, ip, json) !== false) return;
@@ -403,5 +510,6 @@ module.exports = function createAdmin({
     res.writeHead(404); res.end('Not found'); return true;
   }
 
-  return { enabled, open, handle, detail };
+  // marketPlan serves the bot process, so it works whether or not the panel itself is enabled.
+  return { enabled, open, handle, detail, marketPlan: bots.marketPlan };
 };

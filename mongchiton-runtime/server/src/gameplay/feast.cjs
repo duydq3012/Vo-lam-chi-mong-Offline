@@ -14,6 +14,7 @@
 // dine flow then runs end to end over the real packets. What is skipped is documented in the proto.
 const data = require("../../../resolved-data/client-data/feast.json");
 const rules = require("../../data/feast-rules.json");
+const ledger = require("../monitoring/economy.cjs");
 
 const SCENE = data.sceneId || 20002;
 const TYPES = (data.types || []).slice().sort((a, b) => a.type - b.type); // 1 Thường, 2 Phú Quý, 3 Quyền Thế
@@ -130,12 +131,17 @@ module.exports = function createFeast({
     banquet.gifts += 1;
     banquet.guests.add(r.id);
     // The lì xì lands in the host couple's claimable list.
+    let owed = 0, host = null;
     for (const hostId of [banquet.hostId, banquet.spouseId].filter(Boolean)) {
       const h = role(hostId);
       if (!h) continue;
       const hf = init(h);
       hf.gifts.push({ id: ++seq, from: r.id, fromName: r.name || "", level: r.level || 1, online: true, copper: Math.floor(copper / 2) });
+      owed += Math.floor(copper / 2);
+      host ||= h;
     }
+    // A player-to-player payment, not taxed; what no host can claim leaves the economy.
+    ledger.escrow("feast", r, host, copper, copper - owed, "social");
     save();
     view(ws, banquet, true);
   }
@@ -149,7 +155,7 @@ module.exports = function createFeast({
     f.cooldowns[key] = now() + rules.dine.cooldownMs;
     const exp = rules.dine.expPerServing[banquet.type] | 0;
     const zhenqi = rules.dine.zhenqiPerServing[banquet.type] | 0;
-    reward(r, exp, 0);
+    reward(r, exp, 0, 'feast');
     r.zhenqi ||= { now: 0, max: 1000000 };
     r.zhenqi.now = Math.min(r.zhenqi.max, (r.zhenqi.now || 0) + zhenqi);
     f.dineExp += exp; f.dineZhenqi += zhenqi; f.servings += 1;
@@ -196,6 +202,7 @@ module.exports = function createFeast({
     if (!sum) return notice(ws, "Không có lì xì để nhận.");
     for (const g of open) g.claimed = true;
     r.copper = (r.copper || 0) + sum;
+    ledger.release(r, sum);
     save();
     onChange(ws);
     notice(ws, "Đã nhận " + sum + " đồng lì xì.");
@@ -227,6 +234,7 @@ module.exports = function createFeast({
     const cost = rules.hostCopper[type] | 0;
     if ((r.copper || 0) < cost) return "Không đủ đồng để tổ chức tiệc cưới.";
     r.copper -= cost;
+    ledger.sink(r, "social", cost);
     const banquet = {
       id: ++seq, type, hostId: r.id, spouseId: m.spouse,
       groom: m.husband || r.name || "", bride: m.wife || m.spouseName || "",
