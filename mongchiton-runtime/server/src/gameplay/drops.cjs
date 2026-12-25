@@ -169,6 +169,9 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
   }
 
   // Returns null on success, or the Vietnamese reason it failed.
+  const LOOT_RETRY_MS = 15000;   // LOCAL: how long auto-pickup leaves a drop it could not reach
+  const BAG_FULL = 'Túi đồ đã đầy, không thể nhặt thêm.';
+  const bagUsed = (r) => (r.inventory?.slots || []).filter((it) => it.slot >= 100).length;
   function pickup(ws, id) {
     const r = ws.role, item = ground.get(id), t = now();
     if (!item || t >= item.expires || item.place !== (ws.entity?.place ?? r.scene)) {
@@ -183,7 +186,7 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
     if (item.itemId === MONEY) {
       if (!Number.isSafeInteger((r.copper || 0) + item.count)) return 'Không thể nhận thêm đồng.';
       r.copper = (r.copper || 0) + item.count;
-    } else if (!grant(r, item.itemId, item.count)) return 'Túi đồ đã đầy, không thể nhặt thêm.';
+    } else if (!grant(r, item.itemId, item.count)) return BAG_FULL;
     remove(item);
     send(ws, 244, w => w.i32(item.itemId).i32(item.count).u8(1));
     if (item.itemId === MONEY) notice(ws, `Nhặt được ${item.count} đồng.`);
@@ -221,17 +224,26 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
   }
   function autoPick(ws, c, a, t = now()) {
     const r = ws.role;
-    const skip = ws.lootSkip ||= new Set();
-    for (const id of skip) if (!ground.has(id)) skip.delete(id);
+    // A drop given up is set aside for LOOT_RETRY_MS, not for good: the walk can fail for a moment (a cast,
+    // a monster in the way) and a rare drop must not be left behind for that.
+    const skip = ws.lootSkip ||= new Map();
+    for (const [id, until] of skip) if (!ground.has(id) || t >= until) skip.delete(id);
+    // Drops refused for a full bag wait until the bag has fewer items (sold, used, stored), then are tried again.
+    const used = bagUsed(r);
+    if (ws.lootFull && used < ws.lootFull.used) ws.lootFull = null;
     const list = [...ground.values()].filter(item => item.place === (ws.entity?.place ?? r.scene) && t < item.expires && !skip.has(item.id)
       && !protectedFor(ws, item, t) && (!ws.entity?.visible || ws.entity.visible.has(item.entity))
-      && distance(a, item) <= c.afkRangeCount && wanted(c, item, r))
-      .sort((x, y) => distance(r, x) - distance(r, y));
+      && distance(a, item) <= c.afkRangeCount && !ws.lootFull?.ids.has(item.id) && wanted(c, item, r))
+      .sort((x, y) => (y.rare ? 1 : 0) - (x.rare ? 1 : 0) || distance(r, x) - distance(r, y));
     const item = list[0];
     if (!item) { ws.loot = null; return false; }
     if (distance(r, item) <= rules.pickRange) {
       const error = pickup(ws, item.id);
-      if (error) { skip.add(item.id); notice(ws, error); }
+      if (error === BAG_FULL) {
+        const full = ws.lootFull ||= { used, ids: new Set() };
+        full.used = used; full.ids.add(item.id);
+        notice(ws, item.rare ? 'Túi đồ đã đầy, chưa nhặt được đồ hiếm: hãy bán hoặc cất bớt, tự chơi sẽ quay lại nhặt.' : error);
+      } else if (error) { skip.set(item.id, t + LOOT_RETRY_MS); notice(ws, error); }
       ws.loot = null; a.next = t + 300;
       return true;
     }
@@ -242,7 +254,7 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
     if (same && t < ws.loot.until) return true;
     const stuck = same && r.x === ws.loot.x && r.y === ws.loot.y;
     const tries = same ? ws.loot.tries + 1 : 1;
-    if (stuck || tries > 2) { skip.add(item.id); ws.loot = null; return false; }
+    if (stuck || tries > 2) { skip.set(item.id, t + LOOT_RETRY_MS); ws.loot = null; return false; }
     ws.loot = { id: item.id, tries, x: r.x, y: r.y, until: t + Math.min(3000, 500 + distance(r, item) * 170) };
     send(ws, 1135, w => w.i16(item.x).i16(item.y));
     return true;

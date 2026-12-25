@@ -41835,6 +41835,8 @@
         "name": "Nguyên liệu quý từ hươu",
         "sceneId": 20001,
         "sceneName": "Chung Nam Sơn 2",
+        "x": 98,
+        "y": 138,
         "drop": {
           "monsters": [
             1030
@@ -41931,6 +41933,8 @@
         "name": "Đĩnh sắt bị cướp",
         "sceneId": 20001,
         "sceneName": "Chung Nam Sơn 2",
+        "x": 39,
+        "y": 126,
         "drop": {
           "monsters": [
             1020
@@ -42273,6 +42277,8 @@
         "name": "Đĩnh sắt tang vật",
         "sceneId": 20003,
         "sceneName": "Đại Thắng Quan",
+        "x": 15,
+        "y": 8,
         "drop": {
           "monsters": [
             1081
@@ -42549,6 +42555,8 @@
         "name": "Nội đan cáo đỏ",
         "sceneId": 20003,
         "sceneName": "Đại Thắng Quan",
+        "x": 120,
+        "y": 81,
         "drop": {
           "monsters": [
             1080
@@ -42891,6 +42899,8 @@
         "name": "Lương sắt bị thổ phỉ cướp",
         "sceneId": 20004,
         "sceneName": "Ngưu Gia Thôn",
+        "x": 22,
+        "y": 106,
         "drop": {
           "monsters": [
             1120
@@ -43069,11 +43079,11 @@
         "name": "Tuần tra bãi hoang phía tây thôn",
         "sceneId": 20004,
         "sceneName": "Ngưu Gia Thôn",
-        "x": 24,
+        "x": 25,
         "y": 102,
         "reach": {
           "sceneId": 20004,
-          "x": 24,
+          "x": 25,
           "y": 102,
           "radius": 3
         }
@@ -43413,6 +43423,8 @@
         "name": "Tinh túy linh dược",
         "sceneId": 20006,
         "sceneName": "Ngư Thôn",
+        "x": 120,
+        "y": 101,
         "drop": {
           "monsters": [
             1170
@@ -43853,6 +43865,8 @@
         "name": "Linh quả bạch viên cướp",
         "sceneId": 20007,
         "sceneName": "Tuyệt Tình Thác",
+        "x": 17,
+        "y": 29,
         "drop": {
           "monsters": [
             1320
@@ -44277,6 +44291,8 @@
         "name": "Nguyên liệu quý từ gấu xám",
         "sceneId": 20005,
         "sceneName": "Tuyệt Tình Cốc",
+        "x": 71,
+        "y": 26,
         "drop": {
           "monsters": [
             1240
