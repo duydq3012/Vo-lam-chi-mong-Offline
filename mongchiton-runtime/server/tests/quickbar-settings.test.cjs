@@ -100,6 +100,24 @@ test("settings are validated against the client table, stored and replayed at lo
   assert.throws(() => validate(590, Buffer.alloc(4)), /length/);
 });
 
+test("the NPC-dialog guide arrows end after three showings and the feature tours never start by themselves", () => {
+  const s = sink(), st = createSettings({ send: s.send, save: () => {} });
+  const role = { guide: { 2: { type: 0, done: false, count: 1 }, 3: { type: 0, done: false, count: 7 }, 1: { type: 0, done: false, count: 2 } } };
+  const ws = { ready: true, role };
+  st.login(ws);
+  const guide = s.last(598).b, rows = Array.from({ length: guide[0] }, (_, i) => [...guide.subarray(1 + i * 4, 5 + i * 4)]);
+  const row = (id) => rows.find((r) => r[2] === id);
+  assert.deepEqual(row(3), [0, 1, 3, 24], "seen 7 times: done at its full count");
+  assert.deepEqual(row(2), [0, 0, 2, 1], "seen once: still shown");
+  assert.deepEqual(row(1), [0, 0, 1, 2], "a step whose max is 3 keeps the client's own count");
+  for (let id = 106; id <= 117; id++) assert.deepEqual(row(id), [0, 1, id, 1], `tour ${id} sent as seen`);
+  assert.deepEqual(row(101), [0, 0, 101, 0]);
+  s.packets.length = 0;
+  st.handle(ws, 592, Buffer.from([0, 0, 2, 2]));
+  assert.equal(s.packets.filter((p) => p.id === 599).length, 0);
+  st.handle(ws, 592, Buffer.from([0, 0, 2, 3]));
+  assert.deepEqual([...s.last(599).b], [0, 1, 2, 46], "the third showing ends the arrow at once");
+});
 function guildFixture() {
   const roles = [1, 2].map((id) => ({ id, name: "P" + id, level: 30, copper: 3000000, inventory: { slots: [{ slot: 100, id: 1209, count: 1 }] } }));
   const clients = new Set(roles.map((role) => ({ ready: true, role }))), s = sink();

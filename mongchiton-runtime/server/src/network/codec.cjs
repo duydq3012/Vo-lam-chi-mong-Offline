@@ -79,7 +79,10 @@ const troChienSizes = require('../gameplay/tro-chien.cjs').packets.sizes;
 const gemWorkshopSizes = require('../gameplay/gem-workshop.cjs').packets.sizes;
 const quickbarSizes = require('../gameplay/quickbar.cjs').packets.sizes;
 const settingsSizes = require('../gameplay/settings.cjs').packets.sizes;
+const lookSizes = require('../gameplay/look.cjs').packets.sizes;
 function validate(id, b) {
+  // Xem tin C1500: i32 id, plus u8 1 when opened from the ranking.
+  if (id === 1500 && b.length !== 4 && b.length !== 5) throw Error("packet length");
   const rankSizes = {570:4,571:0,572:4,576:0,577:5,578:1,500:4,502:0,503:4,504:5,505:4,506:1,507:0};
   if (rankSizes[id] !== undefined && b.length !== rankSizes[id]) throw Error("packet length");
   if (id === 501 && (b.length < 10 || b.readUInt16BE(8) + 10 !== b.length || b.length > 266)) throw Error("ranking search length");
@@ -124,6 +127,7 @@ function validate(id, b) {
     ...gemWorkshopSizes,                             // Đục lỗ / hợp thành sách-tên-hộp / thẻ C 2200-2206
     ...quickbarSizes,                                // Thanh kỹ năng: Tâm pháp C1402, ô vật phẩm C1403
     ...settingsSizes,                                // Thiết lập C590, tiến độ hướng dẫn C592
+    ...lookSizes,                                    // Xem tin C1501 (C1500 is checked above)
   };
   if (systemSizes[id] !== undefined && b.length !== systemSizes[id]) throw Error("packet length");
   // Binh khí bodies depend on the leading op byte, so one size per packet will not do. Unknown ops

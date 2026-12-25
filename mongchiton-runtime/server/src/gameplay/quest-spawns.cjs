@@ -42,8 +42,34 @@ const DEFAULT_VERIFY = (() => {
   return cfgId => byCfg.get(cfgId) || null;
 })();
 const FIRST_ID = 1_800_000_000, LAST_ID = 1_899_999_999;
+// LOCAL (user decision): a quest spawn is fought alone by the player who holds the quest, but many of
+// its source HP values are dungeon or group bosses (Quách Phù 1,476,001 at a level-60 quest, against
+// about 8,000 for field monsters of that level), so self-play gave up on them. Its HP is capped at
+// HP_CAP_FACTOR times the median HP of the field monsters within LEVEL_WINDOW levels (the window keeps a
+// lone field boss from setting the median). Field monsters and world bosses keep their observed HP.
+const HP_CAP_FACTOR = 10, LEVEL_WINDOW = 5;
+const fieldCache = new WeakMap();     // collision maps -> distinct field monsters [{ level, maxHp }]
+function fieldHp(level, collision) {
+  let fieldRows = collision && fieldCache.get(collision);
+  if (!fieldRows) {
+    const seen = new Map(), { spawns } = require('./monsters.cjs');
+    for (const [sceneId, grid] of collision?.maps || []) {
+      let list = [];
+      try { list = spawns(sceneId, grid); } catch { /* a partial test grid: no field data from it */ }
+      for (const m of list) if (m.exp > 0 && m.maxHp > 0 && !seen.has(m.cfgId)) seen.set(m.cfgId, m);
+    }
+    fieldRows = [...seen.values()].map(m => ({ level: m.level, maxHp: m.maxHp }));
+    if (collision) fieldCache.set(collision, fieldRows);
+  }
+  if (!fieldRows.length) return Infinity;
+  let span = LEVEL_WINDOW, near = [];
+  while (!near.length && span < 200) { near = fieldRows.filter(r => Math.abs(r.level - level) <= span); span *= 2; }
+  const hps = near.map(r => r.maxHp).sort((a, b) => a - b);
+  return hps[hps.length >> 1];
+}
+const questHp = (maxHp, level, collision) => Math.max(1, Math.min(maxHp, HP_CAP_FACTOR * fieldHp(level || 1, collision)));
 
-module.exports = function questSpawns({ send, world, collision, save = () => {}, actors, placeKey,
+module.exports = Object.assign(function questSpawns({ send, world, collision, save = () => {}, actors, placeKey,
   definitions = [], verify = DEFAULT_VERIFY, rewards = require('./monsters.cjs').rewards, effects = null,
   now = Date.now }) {
   const byId = new Map(definitions.map(d => [d.id, d]));
@@ -104,7 +130,7 @@ module.exports = function questSpawns({ send, world, collision, save = () => {},
     const at = point(objective, r.scene);
     const spot = (at && freeTile(key, r.scene, at.x, at.y, 0, 12)) || freeTile(key, r.scene, r.x, r.y, 1, 7);
     if (!spot) return null;
-    const d = rewards({ ...template, x: spot.x, y: spot.y, placement: 'quest-spawn' });
+    const d = rewards({ ...template, maxHp: questHp(template.maxHp, template.level, collision), x: spot.x, y: spot.y, placement: 'quest-spawn' });
     d.anchor = at ? at.x + ':' + at.y : '';
     d.id = allocId(key); d.spawnX = spot.x; d.spawnY = spot.y; d.hp = d.maxHp; d.questOwner = ws;
     d.entity = { id: d.id, actor: d, scene: r.scene, place: key, x: spot.x, y: spot.y, private: ws.entity,
@@ -154,7 +180,7 @@ module.exports = function questSpawns({ send, world, collision, save = () => {},
   function logout(ws) { clear(ws); sweep(); }
 
   return { tick, logout, reconcile, clear, wanted, spawnOne, despawn, mobs: ws => ws.questMobs };
-};
+}, { questHp, HP_CAP_FACTOR });
 // The default monster-template lookup (captured data + play.volamcm.com reference-model fallback),
 // exposed so tests can assert coverage of quest-only monsters.
 module.exports.DEFAULT_VERIFY = DEFAULT_VERIFY;

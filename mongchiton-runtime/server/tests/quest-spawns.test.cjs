@@ -136,3 +136,18 @@ test('the spawn stands at the objective point, or the nearest walkable tile, and
   const fallback = at(120, 130, x => x > 90);
   assert.equal(Math.max(Math.abs(fallback.x - 50), Math.abs(fallback.y - 50)), 1);
 });
+
+test('a quest spawn fought alone gets at most ten times the HP of field monsters of its level', () => {
+  const { questHp, HP_CAP_FACTOR } = require('../src/gameplay/quest-spawns.cjs');
+  const path = require('node:path');
+  const root = path.join(__dirname, '../..');
+  const { loadScenes } = require('../src/world/scene-layers.cjs');
+  const { CollisionMaps } = require('../src/map/collision.cjs');
+  const collision = new CollisionMaps(loadScenes(path.join(root, 'resolved-data/scene')).scenes, path.join(root, 'resolved-data/map'));
+  assert.equal(HP_CAP_FACTOR, 10);
+  // Quách Phù (quest 13600, level 60) comes with a dungeon boss's 1,476,001 HP.
+  const capped = questHp(1476001, 60, collision);
+  assert.ok(capped < 1476001 && capped >= 10 * 5000 && capped <= 10 * 15000, `capped to ${capped}`);
+  // A spawn that is already weaker than the cap keeps its own HP.
+  assert.equal(questHp(1494, 22, collision), 1494);
+});

@@ -136,3 +136,22 @@ test('when auto time runs out with isAfkOverComeback the role returns to town an
     assert.equal(s.ws.role.meditating, true);
   } finally { s.g.effects.close(); }
 });
+
+test('an item said to come from beating the quest boss drops from that boss, which comes back until it is held', () => {
+  const defs = require('../data/tasks.json');
+  const role = { level: 70, scene: 20011, x: 37, y: 56, inventory: { pages: 1, slots: [] }, tasks: { active: {}, completed: {} } };
+  const t = createTasks({ definitions: defs, send: () => {}, save: () => {}, scenes: new Map(), random: () => 0.99,
+    inventory: { grant: (r, gid, n) => (r.inventory.slots.push({ id: gid, slot: 100, count: n }), true), snapshot: () => {} } });
+  const quest = t.definitions.find((d) => d.id === 17920);
+  assert.deepEqual(quest.objectives[1].drop, { monsters: [1565], chance: 1, source: 'local' });
+  const gained = t.definitions.filter((d) => d.objectives.some((o, i) => o.drop && !defs.find((r) => r.id === d.id).objectives[i].drop));
+  assert.deepEqual(gained.map((d) => d.id), [14809, 16204, 16288, 17920, 17921, 17922]);
+  const ws = { ready: true, role };
+  role.tasks.active[17920] = { counts: [1, 0] };             // the boss was beaten before the drop existed
+  const spawns = require('../src/gameplay/quest-spawns.cjs')({ send: () => {}, world: {}, actors: () => new Map(),
+    placeKey: () => 20011, definitions: t.definitions });
+  assert.ok(spawns.wanted(ws).has(1565), 'the boss is wanted again while the item is missing');
+  t.event(ws, 1, 1565, 20011);
+  assert.deepEqual(role.inventory.slots.map((s) => [s.id, s.count]), [[20262, 1]]);
+  assert.ok(!spawns.wanted(ws).has(1565), 'no boss once the item is held');
+});
