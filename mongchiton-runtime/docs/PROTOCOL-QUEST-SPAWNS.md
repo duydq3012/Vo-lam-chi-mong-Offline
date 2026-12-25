@@ -24,6 +24,10 @@ met, hand-in, abandon), the player leaves the scene, or logs out.
 - **Data fidelity.** Only monsters with captured data (name / model / maxHp, from
   `resolved-data/original-monsters.json`) are ever spawned, through `monsters.rewards` for the local
   EXP/coin formula. A target with no verified data is skipped — never invented.
+- **HP cap (LOCAL, user decision).** A quest spawn is fought alone, but many source HP values are dungeon
+  or group bosses (Quách Phù 1,476,001 at a level-60 quest). Its HP is capped at 10 times the median HP
+  of the field monsters within 5 levels (`HP_CAP_FACTOR`, `LEVEL_WINDOW` in `quest-spawns.cjs`), e.g.
+  79,500 at level 60. A spawn weaker than the cap keeps its own HP; field monsters are not affected.
 - **Per-player visibility.** The spawn's entity carries `private = <owner player entity>`. `world.cjs`
   `show()` was given one additive, backward-compatible guard: an entity whose `private` is set is added
   to that one observer's visible set only, so it stays out of everyone else's AOI, combat targets and
