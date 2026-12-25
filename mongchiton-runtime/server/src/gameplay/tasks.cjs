@@ -138,8 +138,24 @@ function aimAtSpawns(defs,spots){
  };
  return defs.map(d=>{const objectives=d.objectives.map(aim);return objectives.every((v,i)=>v===d.objectives[i])?d:{...d,objectives};});
 }
+// A collect objective whose target text says the item comes from beating the quest's own kill target
+// ("Nhận được khi đánh bại Thủ Lĩnh Thương Binh") has no captured drop from that monster: the publisher
+// drop table names only field monsters elsewhere on the map, while self-play waits at the boss point.
+// LOCAL: such an objective gets that kill target as a sure drop, so the boss is spawned again until
+// the item is held. Captured drops stay as they are.
+function bossDrops(defs){
+ return defs.map(d=>{
+  const kills=d.objectives.filter(v=>v.kind===1&&v.name&&(d.targetDes||'').includes(v.name));
+  const objectives=d.objectives.map(v=>{
+   if(v.kind!==3||v.drop?.monsters?.length)return v;
+   const k=kills.find(k=>!k.sceneId||!v.sceneId||k.sceneId===v.sceneId);
+   return k?{...v,drop:{monsters:[k.id],chance:1,source:'local'}}:v;
+  });
+  return objectives.every((v,i)=>v===d.objectives[i])?d:{...d,objectives};
+ });
+}
 module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inventory,definitions,questDrops=[],spots=()=>[],now=Date.now,random=Math.random}){
- const defs=aimAtSpawns(validate(definitions||loadCatalog()),spots),dropped=new Set(defs.filter(placeholder).map(d=>d.id));
+ const defs=bossDrops(aimAtSpawns(validate(definitions||loadCatalog()),spots)),dropped=new Set(defs.filter(placeholder).map(d=>d.id));
  const byId=new Map(defs.map(d=>[d.id,d]));
  const notice=(ws,text)=>send(ws,112,w=>w.u8(1).str(text));
  function near(r,id){return scenes.get(r.scene)?.npcs?.find(n=>n.id===id&&Math.max(Math.abs(n.x-r.x),Math.abs(n.y-r.y))<=NEAR);}
@@ -283,4 +299,4 @@ module.exports=function({send,save,scenes,reward,onChange,onComplete=()=>{},inve
  function refresh(ws){const s=init(ws.role);ws.taskCounts ||= {};let changed=false;for(const id of Object.keys(s.active)){const d=byId.get(Number(id));if(!d)continue;const signature=JSON.stringify([counts(ws.role,d),ready(ws.role,d)]);if(ws.taskCounts[id]!==signature){ws.taskCounts[id]=signature;update(ws,d,stateOf(ws.role,d));changed=true;}}if(changed){save();marks(ws);}}
  return {init,handle,sync,event,refresh,needsItem,targets,openObjectives,levelWait,login(ws){send(ws,325,w=>w.u8(ws.role.party||0));sync(ws);},definitions:defs};
 };
-module.exports.init=init;module.exports.writeInfo=writeInfo;module.exports.validate=validate;module.exports.KINDS=KINDS;module.exports.loadCatalog=loadCatalog;module.exports.aimAtSpawns=aimAtSpawns;
+module.exports.init=init;module.exports.writeInfo=writeInfo;module.exports.validate=validate;module.exports.KINDS=KINDS;module.exports.loadCatalog=loadCatalog;module.exports.aimAtSpawns=aimAtSpawns;module.exports.bossDrops=bossDrops;
