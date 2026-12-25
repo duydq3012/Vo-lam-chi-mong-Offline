@@ -396,6 +396,9 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     scenes:require("../../../resolved-data/world.json").scenes,open:(scene,level)=>autoSpot.open(scene,level),suggest:r=>autoSpot(r),levelWait:r=>tasks.levelWait(r),
     inventory,defs:new Map(require("./inventory.cjs").itemDefinitions.map(d=>[d.id,d])),biguan,welfare,
     onChange:(ws,gear)=>{sheet(ws);self(ws);inventory.snapshot(ws);inventory.wallet(ws);if(gear)inventory.body(ws);}});
+  // Xem tin (C1500 -> S1510): another character's sheet, online or not.
+  const lookInfo = require("./look.cjs")({send,clients,roles,stats,currentHp,mana,pp:ws=>jump.pp(ws),moveSpeed:movementSpeed,
+    held:inventory.held,writeItem:inventory.writeItem,achievements,prestige:r=>prestige.siege(r)});
   // Quái theo nhiệm vụ (server-side only, no client packet); see docs/PROTOCOL-QUEST-SPAWNS.md.
   const questSpawns = require("./quest-spawns.cjs")({send,world,collision,save,effects,
     actors:key=>dummies.get(key),placeKey:ws=>where(ws),definitions:tasks.definitions});
@@ -752,6 +755,7 @@ module.exports = function gameplay({ send, clients, save, world, collision, role
     if (death.dead(ws) && [6,200,819,351,1120].includes(id)) return true;
     if (guild.handle(ws,id,b)) return true;
     if (social.handle(ws,id,b)) return true;
+    if (lookInfo.handle(ws,id,b)) return true;
     if (pvp.handle(ws,id,b)) return true;
     if (meditation.handle(ws,id,b)) return true;
     if ([3,10061,10051,819,200,6,351].includes(id)) meditation.stop(ws);
