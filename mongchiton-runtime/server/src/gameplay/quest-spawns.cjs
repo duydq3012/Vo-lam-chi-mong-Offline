@@ -94,8 +94,19 @@ module.exports = Object.assign(function questSpawns({ send, world, collision, sa
     return out;
   }
   // A quest spawn is only needed when the target is not already a normal (non-quest) live monster here.
+  // A field elite above the quest HP cap (Hào Khách Tinh Anh: 5,000,000 HP against ~19,000 for the
+  // field monsters of its level, and a quest wants 30 of them) does not count: the quest holder gets a
+  // private capped copy instead, while the field elite keeps its observed HP and boss loot (LOCAL, user
+  // decision, the same cap as any other quest spawn).
+  const capped = new Map();           // "level:maxHp" -> whether that field monster is within the cap
+  function withinCap(a) {
+    if (!(a.maxHp > 0)) return true;
+    const k = a.level + ':' + a.maxHp;
+    if (!capped.has(k)) capped.set(k, questHp(a.maxHp, a.level, collision) >= a.maxHp);
+    return capped.get(k);
+  }
   function normallyPresent(key, cfgId) {
-    for (const a of actors(key)?.values() || []) if (a.cfgId === cfgId && !a.questOwner) return true;
+    for (const a of actors(key)?.values() || []) if (a.cfgId === cfgId && !a.questOwner && withinCap(a)) return true;
     return false;
   }
   // The objective's own point on this scene, where the client's self-play walks to and fights.
