@@ -4,6 +4,7 @@ const { support, attackSkill, learned } = require("./skill-rules.cjs");
 const definitions = require("../../data/skills.json");
 const { requiredExp, reward } = require("./progression.cjs");
 const events = require("../monitoring/event-log.cjs");
+const ledger = require("../monitoring/economy.cjs");
 const itemBuffRules = require("./item-buffs.cjs");
 const DUMMY_MAX_HP = 2_000_000_000;
 const { passiveStats, drainAmount, level: skillLevel } = require("../combat/skill-stats.cjs");
