@@ -102,3 +102,19 @@ test('a mount caught as a higher-quality variant still advances along the breed 
  const {m,ws}=setup(),h=ws.role.mounts.list[0];h.horseId=12131;h.quality=2;
  m.handle(ws,1342,body(w=>w.i32(1).u8(7).i16(0)));assert.equal(h.horseId,12211);assert.equal(h.quality,2);
 });
+test('savvy above 60 can teach a new mount skill, and a mount with 3 or more may forget an old one',()=>{
+ const h=growth.prepare({id:1,horseId:12111});h.skills=[55002];
+ h.savvy=60;assert.equal(growth.learn(h,[54001,54002],'savvy',()=>0),null,'60 is not above the threshold');
+ h.savvy=61;assert.equal(growth.learn(h,[54001],'savvy',()=>0.99),null,'a miss teaches nothing');
+ assert.deepEqual(growth.learn(h,[54001,55002],'savvy',()=>0),{learned:54001,forgot:0});assert.deepEqual(h.skills,[55002,54001]);
+ assert.equal(growth.learn(h,[54001,55002],'savvy',()=>0),null,'nothing new left to learn');
+ assert.equal(growth.learn(h,[54003],'grade',()=>0.05),null,'a grade-up teaches only rarely');
+ h.skills=[55002,54001,54002];const got=growth.learn(h,[54003],'savvy',()=>0);
+ assert.deepEqual(got,{learned:54003,forgot:55002});assert.deepEqual(h.skills,[54003,54001,54002]);
+ h.skills=[54001,54002,54003,54004,54005,54006,54007,54008];assert.equal(growth.learn(h,[55001],'savvy',()=>0).forgot,54001,'at 8 skills one is always replaced');assert.equal(h.skills.length,8);
+});
+test('the savvy practice result names the skill learned',()=>{const rolls=[0,0,0.9];const {m,ws,packets}=setup(()=>rolls.length?rolls.shift():0.9),h=ws.role.mounts.list[0];h.savvy=80;h.skills=[55002];
+ m.handle(ws,1342,body(w=>w.i32(1).u8(2).i16(0)));
+ assert.equal(h.savvy,81);assert.equal(h.skills.length,2);
+ const res=packets.filter(p=>p.id===1352).at(-1).b;assert.equal(res[5],1);assert.match(res.toString('utf8',8),/lĩnh ngộ kỹ năng mới/);
+});

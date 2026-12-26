@@ -18,8 +18,19 @@ function prepare(m){
  m.dream??=0;m.spirit??=0;m.made??=0;m.gear??=[];m.cooldowns??={};return m;
 }
 function potCap(m,quality){const step=(rules.qualityPotStep??25)/100,up=Math.max(0,quality-(m.statBase?.quality||0));return m.potBase.map(v=>Math.min(Math.max(v,rules.maxPot||v),Math.round(v*(1+up*step))));}
+// Lĩnh ngộ (LOCAL rates; the rule itself is the client's own tooltip): with savvy above savvySkillFrom a
+// successful savvy practice may teach one new skill, a grade-up only rarely; at most maxSkills, and a mount
+// that already knows 3 or more may forget one old skill in place of keeping it. Returns {learned, forgot}.
+function learn(m,pool,source,random=Math.random){prepare(m);const from=rules.savvySkillFrom??60;if(m.savvy<=from)return null;
+ const chance=source==='grade'?(rules.gradeSkillRate??2):(rules.savvySkillRate??20)+(m.savvy-from)*(rules.savvySkillStep??1);
+ if(random()*100>=chance)return null;
+ const fresh=pool.filter(id=>!m.skills.includes(id));if(!fresh.length)return null;
+ const learned=fresh[Math.floor(random()*fresh.length)];let forgot=0;
+ if(m.skills.length>=3&&(m.skills.length>=(rules.maxSkills??8)||random()*100<(rules.forgetSkillRate??30))){const i=Math.floor(random()*m.skills.length);forgot=m.skills[i];m.skills[i]=learned;}
+ else m.skills.push(learned);
+ return {learned,forgot};}
 function expMax(m){prepare(m);return m.statBase.expMax*m.grade;}
-function gain(m,amount){prepare(m);m.exp+=amount;while(m.grade<rules.maxGrade&&m.exp>=expMax(m)){m.exp-=expMax(m);m.grade++;}if(m.grade>=rules.maxGrade)m.exp=0;}
+function gain(m,amount){prepare(m);const was=m.grade;m.exp+=amount;while(m.grade<rules.maxGrade&&m.exp>=expMax(m)){m.exp-=expMax(m);m.grade++;}if(m.grade>=rules.maxGrade)m.exp=0;return m.grade-was;}
 // Preserve observed base bonuses; incremental growth remains local balance.
 function baseValues(m){prepare(m);const base=m.statBase,p=m.pots.map((v,i)=>Math.max(0,v-base.pots[i])+m.extra[i]+m.apt[i]),grade=Math.max(0,m.grade-base.grade);
  const delta=[grade*10+p[3]*2,p[3],Math.floor(p[3]/2),grade*2+p[0],grade+p[1],Math.floor(p[2]/4),Math.floor(p[2]/2),0,0];
@@ -31,4 +42,4 @@ function baseValues(m){prepare(m);const base=m.statBase,p=m.pots.map((v,i)=>Math
 function dreamValues(m){const vals=baseValues(m),b=m.statBase;return vals.map((v,i)=>Math.max(0,b.dreams[i]+Math.floor((v-b.adds[i])*m.dream/100)+Math.floor(b.adds[i]*(m.dream-b.dream)/100)));}
 function values(m){const base=baseValues(m),dream=dreamValues(m);return base.map((v,i)=>v+dream[i]);}
 function pay(r,coins,items){const needs=new Map();for(const [id,n]of items)if(n>0)needs.set(id,(needs.get(id)||0)+n);if((r.copper||0)<coins)return 'Không đủ đồng.';const bag=r.inventory?.slots||[];for(const [id,n]of needs)if(bag.filter(i=>i.slot>=100&&i.id===id).reduce((s,i)=>s+i.count,0)<n)return 'Không đủ '+(require('./inventory.cjs').itemDefinitions.find(d=>d.id===id)?.name||'nguyên liệu')+'.';r.copper-=coins;require('../monitoring/economy.cjs').sink(r,'upgrade',coins);for(const [id,n]of needs){let left=n;for(const it of bag)if(it.slot>=100&&it.id===id){const used=Math.min(left,it.count);it.count-=used;left-=used;}}if(r.inventory)r.inventory.slots=bag.filter(i=>i.count>0);return null;}
-module.exports={prepare,potCap,baseValues,dreamValues,values,gain,expMax,pay,rules};
+module.exports={prepare,potCap,learn,baseValues,dreamValues,values,gain,expMax,pay,rules};

@@ -43,7 +43,10 @@ Mắn added gives `qualityLuckyBonus` % and each earlier failure at the same ste
 (reset on success), capped at 100. Each step up lifts the four potential caps by `qualityPotStep` %
 of the breed's captured caps (default 25) and rolls each potential between its current value and the new
 cap, the "Tiềm lực mới" range the panel shows. A failure still spends the Tư Chất Đơn, copper and Đá May Mắn. The
-panel shows the current chance.
+panel shows the current chance. Lĩnh ngộ (the client tooltip's rule, LOCAL rates): above `savvySkillFrom` savvy (default 60) a
+successful "Tăng ngộ tính" teaches one new mount skill with `savvySkillRate` % (default 20) plus `savvySkillStep` %
+per savvy point above the threshold (default 1), and a grade-up with `gradeSkillRate` % (default 2). A mount with 3
+or more skills replaces a random old one instead with `forgetSkillRate` % (default 30), and always at `maxSkills` (8).
 
 ## Economy: tax and the "Kinh tế" page (LOCAL)
 
