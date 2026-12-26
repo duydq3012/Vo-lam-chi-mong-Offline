@@ -64,7 +64,9 @@ module.exports = function drops({ send, world, save, collision, notice, changed 
   const ground = new Map();
   let nextId = FIRST_ID, lastSweep = 0;
   const distance = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
-  const isBoss = d => bossIds.has(d.cfgId);
+  // A private quest copy (quest-spawns.cjs) has its HP capped for one player and respawns while the
+  // quest wants it, so it drops on the normal tier even when its cfgId is a boss.
+  const isBoss = d => !d.questOwner && bossIds.has(d.cfgId);
 
   function write(w, item, fresh) {
     w.u32(item.id).u8(fresh ? 1 : 0).i16(item.x).i16(item.y).i32(item.itemId).i32(item.count)

@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{Writer}=require('../src/network/codec.cjs');
 const create=require('../src/gameplay/mounts.cjs'),growth=require('../src/gameplay/mount-growth.cjs');
-function setup(){let time=1000;const packets=[],ws={ready:true,role:{level:1,copper:10000,inventory:{pages:1,slots:[{id:1007,count:3,slot:100},{id:1008,count:3,slot:101},{id:1009,count:3,slot:102},{id:1218,count:1,slot:103},{id:1224,count:1,slot:104}]}}};const inv={snapshot:()=>{},writeItem:()=>{},mountBonuses:()=>Array(9).fill(0),grant:()=>false};const m=create({send:(ws,id,fn)=>{const w=new Writer();fn(w);packets.push({id,b:w.bytes()});},save:()=>{},onChange:()=>{},inventory:inv,speed:()=>150,now:()=>time});m.init(ws.role).list.push(growth.prepare({id:1,horseId:12111}));return {m,ws,packets,next:()=>time+=600};}
+function setup(random=Math.random){let time=1000;const packets=[],ws={ready:true,role:{level:1,copper:10000,inventory:{pages:1,slots:[{id:1007,count:3,slot:100},{id:1008,count:3,slot:101},{id:1009,count:3,slot:102},{id:1218,count:1,slot:103},{id:1224,count:1,slot:104}]}}};const inv={snapshot:()=>{},writeItem:()=>{},mountBonuses:()=>Array(9).fill(0),grant:()=>false};const m=create({send:(ws,id,fn)=>{const w=new Writer();fn(w);packets.push({id,b:w.bytes()});},save:()=>{},onChange:()=>{},inventory:inv,speed:()=>150,now:()=>time,random});m.init(ws.role).list.push(growth.prepare({id:1,horseId:12111}));return {m,ws,packets,next:()=>time+=600};}
 const body=(fn)=>{const w=new Writer();fn(w);return w.bytes();};
 test('growth uses materials once, caps stats, saves EXP and switches riding/fighting safely',()=>{const {m,ws,next}=setup(),horse=ws.role.mounts.list[0];
  m.handle(ws,1341,body(w=>w.i32(1).u8(3)));
@@ -77,4 +77,28 @@ test('evolved Long Lan uses its own client movement entry despite a stored black
  ws.role.combat.effects={53021:{until:Date.now()+10000}};assert.equal(game.movementSpeed(ws),206);
  delete ws.role.combat.effects[53021];game.mounts.handle(ws,352,Buffer.alloc(0));assert.equal(game.movementSpeed(ws),150);
  }finally{game.effects.close();game.jump.close();}
+});
+test('raising mount quality succeeds at the configured rate, a failure spends the pill and raises the next chance',()=>{
+ const rolls=[0.99,0.0,0.5,0.5,0.5,0.5];const {m,ws,packets,next}=setup(()=>rolls.shift()),h=ws.role.mounts.list[0],r=growth.rules;
+ const count=id=>ws.role.inventory.slots.filter(i=>i.id===id).reduce((n,i)=>n+i.count,0);
+ const q=h.quality;m.handle(ws,1341,body(w=>w.i32(1).u8(1)));
+ const rateOf=()=>{const b=packets.filter(p=>p.id===1351).at(-1).b;return b.readInt16BE(b.length-2);};
+ assert.equal(rateOf(),r.qualityRates[q]*100,'the panel shows the step rate');
+ m.handle(ws,1342,body(w=>w.i32(1).u8(1).i16(0)));
+ assert.equal(h.quality,q,'0.99 misses');assert.equal(count(1007),2,'a failure still spends the pill');assert.equal(h.qualityFails,1);
+ assert.equal(packets.filter(p=>p.id===1352).at(-1).b[5],0,'the result says failed');
+ assert.equal(rateOf(),(r.qualityRates[q]+r.qualityFailBonus)*100,'a failure raises the next chance');
+ const before=h.pots.slice(),cap=growth.potCap(h,q+1);
+ assert.ok(cap.every((v,i)=>v>h.potMax[i]),'the next tier has higher potential caps');
+ next();m.handle(ws,1342,body(w=>w.i32(1).u8(1).i16(0)));
+ assert.deepEqual(h.potMax,cap,'the caps rise with the quality');
+ assert.ok(h.pots.every((v,i)=>v>=before[i]&&v<=cap[i]),'potential is rolled within the shown range');
+ assert.equal(h.quality,q+1);assert.equal(h.qualityFails,0);assert.equal(count(1007),1);
+ const shows=name=>packets.some(p=>p.b.includes(Buffer.from(name)));
+ const tier=['Thường','Tốt','Hiếm','Thần'][q+1];assert.ok(shows('Hắc Mã ('+tier+')'),'the name follows the new quality');
+ next();m.handle(ws,1341,body(w=>w.i32(1).u8(7)));assert.ok(shows('Xích Thố ('+tier+')'),'the advance preview keeps the quality');
+});
+test('a mount caught as a higher-quality variant still advances along the breed chain',()=>{
+ const {m,ws}=setup(),h=ws.role.mounts.list[0];h.horseId=12131;h.quality=2;
+ m.handle(ws,1342,body(w=>w.i32(1).u8(7).i16(0)));assert.equal(h.horseId,12211);assert.equal(h.quality,2);
 });

@@ -149,7 +149,17 @@ const SPECIFIC = {
     const sources = ['monster', 'quest', 'activity', 'afk', 'feast', 'mentor', 'pill', 'other'];
     if (!isObj(v.sourceMultiplier)) errors.push('sourceMultiplier: cần bảng hệ số theo nguồn.');
     else for (const k of sources) if (!(num(v.sourceMultiplier[k]) && v.sourceMultiplier[k] >= 0 && v.sourceMultiplier[k] <= 100)) errors.push(`sourceMultiplier.${k}: số từ 0 đến 100.`);
-  },  economy(v, errors, ctx) {
+  },
+  'mount-rules'(v, errors) {
+    // One success rate per step: Thường→Tốt, Tốt→Hiếm, Hiếm→Thần (mount quality 0→1→2→3).
+    const pct = x => num(x) && x >= 0 && x <= 100;
+    if (!(Array.isArray(v.qualityRates) && v.qualityRates.length === 3 && v.qualityRates.every(pct) && v.qualityRates.some(x => x > 0)))
+      errors.push('qualityRates: 3 tỷ lệ % (0–100) cho Thường→Tốt, Tốt→Hiếm, Hiếm→Thần; ít nhất một tỷ lệ > 0.');
+    if (!pct(v.qualityLuckyBonus)) errors.push('qualityLuckyBonus: số % từ 0 đến 100.');
+    if (!pct(v.qualityFailBonus)) errors.push('qualityFailBonus: số % từ 0 đến 100.');
+    if (!pct(v.qualityPotStep)) errors.push('qualityPotStep: số % từ 0 đến 100.');
+  },
+  economy(v, errors, ctx) {
     if (!isObj(v.salePriceOverrides)) errors.push('salePriceOverrides: phải là bảng { mã vật phẩm: giá }.');
     else for (const [id, price] of Object.entries(v.salePriceOverrides)) {
       if (!/^\d+$/.test(id) || !ctx.items.has(Number(id))) errors.push(`salePriceOverrides.${id}: vật phẩm không có trong danh mục.`);

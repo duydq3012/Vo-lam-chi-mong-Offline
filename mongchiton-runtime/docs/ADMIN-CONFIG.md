@@ -37,6 +37,14 @@ original; at most 7). Line types and values are the Tẩy luyện ones in `equip
 giftcode and admin-given items stay at catalog colour. The `drop-rules` simulator shows the colour
 shares and sample pieces.
 
+`mount-rules` (LOCAL) `qualityRates` is the success chance (%) of raising a mount's quality one step
+in the "Tăng cấp thú cưỡi" panel: Thường→Tốt, Tốt→Hiếm, Hiếm→Thần (default 60 / 30 / 10). Each Đá May
+Mắn added gives `qualityLuckyBonus` % and each earlier failure at the same step `qualityFailBonus` %
+(reset on success), capped at 100. Each step up lifts the four potential caps by `qualityPotStep` %
+of the breed's captured caps (default 25) and rolls each potential between its current value and the new
+cap, the "Tiềm lực mới" range the panel shows. A failure still spends the Tư Chất Đơn, copper and Đá May Mắn. The
+panel shows the current chance.
+
 ## Economy: tax and the "Kinh tế" page (LOCAL)
 
 `economy` holds `stallTax` and `tradeTax` (0–1, default 0.05), the alert thresholds

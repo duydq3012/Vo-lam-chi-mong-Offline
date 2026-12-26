@@ -35,5 +35,10 @@
   "spiritCraftItem": 2022,
   "spiritCraftMs": 86400000,
   "advanceCharm": 1009,
-  "luckyItem": 1011
+  "luckyItem": 1011,
+  "qualityRates": [60, 30, 10],
+  "qualityLuckyBonus": 5,
+  "qualityFailBonus": 5,
+  "qualityPotStep": 25,
+  "qualityNote": "LOCAL. Raising a mount's quality (Tăng cấp thú cưỡi) succeeds at qualityRates[current quality] % (Thường→Tốt, Tốt→Hiếm, Hiếm→Thần), plus qualityLuckyBonus % per Đá May Mắn added and qualityFailBonus % per earlier failure at the same step (reset on success), capped at 100. Each step up lifts the four potential caps by qualityPotStep % of the breed's captured caps and rolls each potential between its current value and the new cap (the panel shows that range). A failure still spends the Tư Chất Đơn, copper and Đá May Mắn."
 }

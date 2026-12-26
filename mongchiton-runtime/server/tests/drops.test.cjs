@@ -82,6 +82,7 @@ test('equipment needs a monster near its level and a boss rolls more and better'
   const boss = setup({ rest: 0 });
   const bossId = [...require('../../resolved-data/client-data/mobs.json').types['2']][0];
   assert.ok(boss.drops.isBoss({ cfgId: bossId }));
+  assert.equal(boss.drops.isBoss({ cfgId: bossId, questOwner: {} }), false, 'a private quest copy drops on the normal tier');
   const loot = boss.drops.roll({ cfgId: bossId, level: 40 }, { party: 1 });
   assert.equal(loot.length, rules.boss.maxPerKill);
   const normal = boss.drops.roll({ cfgId: 1000, level: 40 }, { party: 1 });

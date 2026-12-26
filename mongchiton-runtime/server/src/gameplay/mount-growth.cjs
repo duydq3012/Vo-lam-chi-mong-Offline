@@ -13,8 +13,11 @@ function prepare(m){
  }
  if(!m.statBase.dreams){const sample=samples.find(s=>s.horseId===m.statBase.horseId&&s.savvy===m.statBase.savvy)||samples.find(s=>s.horseId===m.statBase.horseId)||samples[0];m.statBase.dreams=sample.dreams.slice();m.statBase.dream=sample.dream;}
  if(!m.skillVersion){if(!m.skills.length)m.skills=[55002];m.skillVersion=1;}
+ // Raising quality lifts each potential cap by qualityPotStep % of the breed's captured cap per step (LOCAL).
+ m.potBase??=m.potMax.slice();m.potMax=potCap(m,m.quality);
  m.dream??=0;m.spirit??=0;m.made??=0;m.gear??=[];m.cooldowns??={};return m;
 }
+function potCap(m,quality){const step=(rules.qualityPotStep??25)/100,up=Math.max(0,quality-(m.statBase?.quality||0));return m.potBase.map(v=>Math.min(Math.max(v,rules.maxPot||v),Math.round(v*(1+up*step))));}
 function expMax(m){prepare(m);return m.statBase.expMax*m.grade;}
 function gain(m,amount){prepare(m);m.exp+=amount;while(m.grade<rules.maxGrade&&m.exp>=expMax(m)){m.exp-=expMax(m);m.grade++;}if(m.grade>=rules.maxGrade)m.exp=0;}
 // Preserve observed base bonuses; incremental growth remains local balance.
@@ -28,4 +31,4 @@ function baseValues(m){prepare(m);const base=m.statBase,p=m.pots.map((v,i)=>Math
 function dreamValues(m){const vals=baseValues(m),b=m.statBase;return vals.map((v,i)=>Math.max(0,b.dreams[i]+Math.floor((v-b.adds[i])*m.dream/100)+Math.floor(b.adds[i]*(m.dream-b.dream)/100)));}
 function values(m){const base=baseValues(m),dream=dreamValues(m);return base.map((v,i)=>v+dream[i]);}
 function pay(r,coins,items){const needs=new Map();for(const [id,n]of items)if(n>0)needs.set(id,(needs.get(id)||0)+n);if((r.copper||0)<coins)return 'Không đủ đồng.';const bag=r.inventory?.slots||[];for(const [id,n]of needs)if(bag.filter(i=>i.slot>=100&&i.id===id).reduce((s,i)=>s+i.count,0)<n)return 'Không đủ '+(require('./inventory.cjs').itemDefinitions.find(d=>d.id===id)?.name||'nguyên liệu')+'.';r.copper-=coins;require('../monitoring/economy.cjs').sink(r,'upgrade',coins);for(const [id,n]of needs){let left=n;for(const it of bag)if(it.slot>=100&&it.id===id){const used=Math.min(left,it.count);it.count-=used;left-=used;}}if(r.inventory)r.inventory.slots=bag.filter(i=>i.count>0);return null;}
-module.exports={prepare,baseValues,dreamValues,values,gain,expMax,pay,rules};
+module.exports={prepare,potCap,baseValues,dreamValues,values,gain,expMax,pay,rules};

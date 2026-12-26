@@ -7,9 +7,16 @@ function init(r) {
   r.mounts.fightId??=0;for(const m of r.mounts.list)growth.prepare(m);
   return r.mounts;
 }
-function model(m) { const [name,avatar,speed]=models[m.horseId];return {name,avatar,speed:150+speed}; }
+// The catalog has one entry per breed and quality: the tens digit of a horseId is the quality + 1
+// (Đích Lô 12311 Thường, 12321 Tốt, 12331 Hiếm, 12341 Thần). The stored horseId keeps the breed and
+// `quality` the tier, so the name the client shows follows the quality; movement keeps the breed's own entry.
+function variant(id,quality){const t=Math.floor(id/10)%10;if(t<1||t>4)return id;const v=id+((quality||0)+1-t)*10;return models[v]?v:id;}
+function model(m) { const [,,speed]=models[m.horseId],[name,avatar]=models[variant(m.horseId,m.quality)];return {name,avatar,speed:150+speed}; }
 function ridden(r) {const s=init(r);return s.list.find(m=>m.id===s.rideId);}
-module.exports=function({send,save,onChange,canRide=()=>true,speed,world,inventory,combat,wildDefinitions=[],now=Date.now}) {
+module.exports=function({send,save,onChange,canRide=()=>true,speed,world,inventory,combat,wildDefinitions=[],now=Date.now,random=Math.random}) {
+  // Success chance (%) of raising a mount's quality one step (mount-rules.json qualityRates, LOCAL):
+  // the step's base rate, plus each Đá May Mắn added and each earlier failure at this step.
+  function qualityRate(m,lucky=0){const r=growth.rules;return Math.min(100,(r.qualityRates?.[m.quality]??100)+lucky*(r.qualityLuckyBonus||0)+(m.qualityFails||0)*(r.qualityFailBonus||0));}
   const notice=(ws,text)=>send(ws,112,w=>w.u8(1).str(text));
   function list(ws) {const s=init(ws.role);send(ws,360,w=>{
     w.u8(s.maxSlot).u8(s.list.length);
@@ -25,16 +32,16 @@ module.exports=function({send,save,onChange,canRide=()=>true,speed,world,invento
     w.i32(m.dream).i32(m.dreamSavvy||0).i32(m.dreamSkill||0).i32(m.dreamPot||0).i32(m.dreamPills||0).u8(0).u8(1);
   });gearPacket(ws,m);send(ws,2510,w=>w.i32(m.id).u8(m.god?2:0).i16(0).f64(m.apt[0]).f64(m.apt[1]).f64(m.apt[3]).u8(0));}
   // Only breeds on the advance chain move up it; a god mount (12662) and side breeds have no next step.
-  function nextBreed(m){const a=growth.rules.advances,i=a.indexOf(m.horseId);return m.god||i<0?undefined:a[i+1];}
+  function nextBreed(m){const a=growth.rules.advances,i=a.indexOf(variant(m.horseId,0));return m.god||i<0?undefined:a[i+1];}
   function gearPacket(ws,m){if(!inventory)return;send(ws,1771,w=>{w.i32(m.id).u8(m.gear.length);for(const it of m.gear)inventory.writeItem(w,it);});}
   function fightState(ws){const s=init(ws.role),m=s.list.find(m=>m.id===s.fightId);send(ws,2090,w=>{w.i32(m?.id||0).i32(m?.horseId||0).u16(m?.grade||0).u8(m?.skills.length||0);for(const id of m?.skills||[]){const cd=Math.max(0,(m.cooldowns[id]||0)-now());w.i32(id).u32(cd).u32(cd);}});}
   function practice(ws,m,tab){const r=growth.rules,next=nextBreed(m),item=r.materials[tab];
     if(!item||tab===7&&!next||tab===9&&![12612,12662].includes(m.horseId)){send(ws,1351,w=>w.i32(m.id).u8(tab).u8(0).str('Thú chưa đủ điều kiện nâng cấp mục này.'));return;}
     send(ws,1351,w=>{w.i32(m.id).u8(tab).u8(1);if(tab===9){w.u8(m.spirit).i32(1).i32(100).u8(r.spiritStep).i32(m.made).u8(m.spirit===100&&now()>=(m.craftAt||0)?1:0);return;}
-      w.i32(item).i16(1);if(tab===7)w.i32(next).str(models[next][0]).i32(models[next][1]).u16(1).i16(m.lucky||0).i16(10);
-      else if(tab===1){w.u8(Math.min(3,m.quality+1));for(let i=0;i<4;i++)w.i32(m.pots[i]).i32(m.potMax[i]);}
+      w.i32(item).i16(1);if(tab===7)w.i32(next).str(models[variant(next,m.quality)][0]).i32(models[variant(next,m.quality)][1]).u16(1).i16(m.lucky||0).i16(10);
+      else if(tab===1){const cap=growth.potCap(m,Math.min(3,m.quality+1));w.u8(Math.min(3,m.quality+1));for(let i=0;i<4;i++)w.i32(m.pots[i]).i32(cap[i]);}
       else if(tab===2)w.i32(r.maxSavvy);else if(tab===3||tab===4)w.f64(Math.max(...m.potMax));else if(tab===5)w.f64(0).f64(r.maxPot);else if(tab===6)w.f64(Math.max(...m.potMax)).f64(r.maxPot).f64(0);
-      w.i32(r.practiceCopper).i16(10000);
+      w.i32(r.practiceCopper).i16(tab===1?Math.round(qualityRate(m)*100):10000);
     });}
   function growthAction(ws,m,tab,extra){const r=growth.rules;
     if(!r.materials[tab]||extra<0||extra>10||tab===9&&extra>1||tab===7&&extra>1)return 'Tham số nâng cấp không hợp lệ.';
@@ -43,7 +50,7 @@ module.exports=function({send,save,onChange,canRide=()=>true,speed,world,invento
     if(tab===9&&(![12612,12662].includes(m.horseId)||m.spirit>=100&&extra===0))return 'Chưa đủ điều kiện thông linh.';
     if(tab===9&&extra===1){if(m.spirit<100||now()<(m.craftAt||0))return 'Chưa thể chế tạo Long Đan.';const copy=structuredClone(ws.role);if(!inventory.grant(copy,r.spiritCraftItem,1))return 'Túi đã đầy hoặc chưa có định nghĩa Long Đan.';ws.role.inventory=copy.inventory;m.made++;m.craftAt=now()+r.spiritCraftMs;return;}
     const err=growth.pay(ws.role,r.practiceCopper,[[r.materials[tab],1],...(tab===7&&extra?[[r.advanceCharm,1]]:[]),...(tab>=1&&tab<=6&&extra?[[r.luckyItem,extra]]:[])]);if(err)return err;
-    if(tab===1)m.quality++;else if(tab===2)m.savvy++;else if(tab>=3&&tab<=6)m.pots[tab-3]=Math.min(m.potMax[tab-3],m.pots[tab-3]+10);else if(tab===7){const s=init(ws.role);s.skins ||= {};s.skins[m.horseId]=true;m.horseId=next;s.skins[next]=true;m.lucky=0;}else if(tab===9)m.spirit=Math.min(100,m.spirit+r.spiritStep);
+    if(tab===1){if(random()*100>=qualityRate(m,extra)){m.qualityFails=(m.qualityFails||0)+1;return {fail:'Nâng phẩm chất thất bại. Lần sau tỷ lệ thành công sẽ cao hơn.'};}m.quality++;m.qualityFails=0;m.potMax=growth.potCap(m,m.quality);m.pots=m.pots.map((v,i)=>v+Math.floor(random()*(Math.max(v,m.potMax[i])-v+1)));}else if(tab===2)m.savvy++;else if(tab>=3&&tab<=6)m.pots[tab-3]=Math.min(m.potMax[tab-3],m.pots[tab-3]+10);else if(tab===7){const s=init(ws.role);s.skins ||= {};s.skins[m.horseId]=true;m.horseId=next;s.skins[next]=true;m.lucky=0;}else if(tab===9)m.spirit=Math.min(100,m.spirit+r.spiritStep);
   }
   function changed(ws){save();list(ws);state(ws);fightState(ws);inventory?.snapshot(ws);onChange(ws);}
   const wild=new Map(),respawnAt=new Map();
@@ -125,7 +132,7 @@ module.exports=function({send,save,onChange,canRide=()=>true,speed,world,invento
     if(id===1347){const tab=b[4],i=tab-3;if(tab===1||tab===2){notice(ws,'Tư chất Thần chỉ nâng được ở các mục Công, Thủ, Thân Pháp và Sinh Lực.');return true;}if(!m.god||i<0||i>3||m.apt[i]>=1000){notice(ws,'Chưa đủ điều kiện nâng tư chất Thần.');return true;}if(now()<(s.nextActionAt||0))return true;s.nextActionAt=now()+500;const err=growth.pay(ws.role,1000,[[1227,1]]);if(err)notice(ws,err);else{m.apt[i]=Math.min(1000,m.apt[i]+10);changed(ws);info(ws,m);}return true;}
     if(id===1344){if(b[4]>1||b[4]===1&&s.rideId===m.id){notice(ws,'Cần xuống ngựa trước khi xuất chiến.');return true;}s.fightId=b[4]?m.id:0;changed(ws);return true;}
     if(id===1341){practice(ws,m,b[4]);return true;}
-    if(id===1342){if(now()<(s.nextActionAt||0))return true;s.nextActionAt=now()+growth.rules.actionDelayMs;const tab=b[4],err=growthAction(ws,m,tab,b.readInt16BE(5));if(!err){changed(ws);info(ws,m);}send(ws,1352,w=>w.i32(m.id).u8(tab).u8(err?0:1).str(err||'Nâng cấp thú cưỡi thành công.'));practice(ws,m,tab);return true;}
+    if(id===1342){if(now()<(s.nextActionAt||0))return true;s.nextActionAt=now()+growth.rules.actionDelayMs;const tab=b[4],res=growthAction(ws,m,tab,b.readInt16BE(5)),err=typeof res==='string'?res:'',fail=res?.fail||'';if(!err){changed(ws);info(ws,m);}send(ws,1352,w=>w.i32(m.id).u8(tab).u8(err||fail?0:1).str(err||fail||'Nâng cấp thú cưỡi thành công.'));practice(ws,m,tab);return true;}
     if(id===1760||id===1761){const err=inventory?.mountGear(ws,m,b.readInt16BE(4),id===1760);if(err)notice(ws,err);else{changed(ws);info(ws,m);}return true;}
     notice(ws,'Tính năng thú này chưa có đủ dữ liệu.');return true;
   }

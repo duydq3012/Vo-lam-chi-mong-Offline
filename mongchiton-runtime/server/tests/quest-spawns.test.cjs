@@ -151,3 +151,26 @@ test('a quest spawn fought alone gets at most ten times the HP of field monsters
   // A spawn that is already weaker than the cap keeps its own HP.
   assert.equal(questHp(1494, 22, collision), 1494);
 });
+
+test('a field elite above the HP cap gets a private capped copy for the quest holder and keeps its own HP', () => {
+  const path = require('node:path');
+  const root = path.join(__dirname, '../..');
+  const { loadScenes } = require('../src/world/scene-layers.cjs');
+  const { CollisionMaps } = require('../src/map/collision.cjs');
+  const collision = new CollisionMaps(loadScenes(path.join(root, 'resolved-data/scene')).scenes, path.join(root, 'resolved-data/map'));
+  // Quest 14809 wants 30 Hào Khách Tinh Anh (cfgId 1647), a level-78 Chung Nam Sơn field elite of 5,000,000 HP.
+  const SCENE_CNS = 20012, elite = { id: 1647, cfgId: 1647, name: 'Hào Khách Tinh Anh', level: 78, model: 196, maxHp: 5000000, hp: 5000000, x: 26, y: 80 };
+  const field = new Map([[elite.id, elite]]);
+  const q = create({ send: () => {}, world: makeWorld(), collision, save: () => {}, actors: () => field, placeKey: ws => ws.role.scene,
+    definitions: [{ id: 14809, objectives: [{ kind: 1, id: 1647, need: 30, sceneId: SCENE_CNS, x: 32, y: 75 }] }],
+    verify: () => ({ cfgId: 1647, name: 'Hào Khách Tinh Anh', level: 72, model: 196, maxHp: 5000000 }), rewards: row => ({ ...row }) });
+  const role = { id: 7, scene: SCENE_CNS, x: 32, y: 75, inventory: { pages: 10, slots: [] }, tasks: { active: { 14809: { counts: [13] } } } };
+  const ws = { ready: true, role, entity: { id: 7, scene: SCENE_CNS, x: 32, y: 75, peer: {} } };
+  q.reconcile(ws);
+  const copy = [...field.values()].find(a => a.questOwner === ws);
+  assert.ok(copy, 'the quest holder gets a private copy');
+  assert.ok(copy.maxHp < 500000, `copy HP capped to ${copy.maxHp}`);
+  assert.equal(elite.maxHp, 5000000, 'the field elite keeps its observed HP');
+  q.reconcile(ws);
+  assert.equal([...field.values()].filter(a => a.questOwner).length, 1, 'no duplicate copy');
+});
