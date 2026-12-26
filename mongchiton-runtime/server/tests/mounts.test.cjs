@@ -47,3 +47,12 @@ test('all reference horse packs are capturable entities, never combat actors',()
   const wild=packets.find(p=>p.id===363).b;const ids=Array.from({length:wild.readUInt16BE()},(_,i)=>wild.readInt32BE(2+i*4));for(const id of [4000,4010,4050,4090])assert.ok(ids.includes(id));
  }finally{game.effects.close();game.jump.close();}
 });
+
+test('a full stable opens a free slot for a catch, so the fourth Mã Lục horse can be taken',()=>{
+ let now=0;const ws={ready:true,role:{id:100,scene:20030,x:10,y:10}},world={add:()=>{},remove:()=>{}};
+ const m=create({send:()=>{},save:()=>{},speed:()=>150,onChange:()=>{},world,now:()=>now,wildDefinitions:[{entityId:600001,scene:20030,cfgId:4090,horseId:12311,x:11,y:11}]});
+ m.login(ws);const s=ws.role.mounts;for(const h of [12101,12111,12211])s.list.push({id:s.list.length+1,horseId:h,grade:1});
+ assert.equal(s.list.length,s.maxSlot,'stable full');
+ m.handle(ws,354,body(600001));assert.ok(ws.mountCapture,'the catch starts');now=3001;m.handle(ws,357,Buffer.alloc(0));
+ assert.equal(s.list.length,4);assert.equal(s.maxSlot,4);assert.equal(s.list.at(-1).horseId,12311);
+});

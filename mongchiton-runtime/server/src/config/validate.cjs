@@ -158,6 +158,11 @@ const SPECIFIC = {
     if (!pct(v.qualityLuckyBonus)) errors.push('qualityLuckyBonus: số % từ 0 đến 100.');
     if (!pct(v.qualityFailBonus)) errors.push('qualityFailBonus: số % từ 0 đến 100.');
     if (!pct(v.qualityPotStep)) errors.push('qualityPotStep: số % từ 0 đến 100.');
+    // Lĩnh ngộ: savvy threshold and the learn/forget chances; missing keys fall back to the built-in defaults.
+    for (const k of ['savvySkillFrom', 'savvySkillRate', 'savvySkillStep', 'gradeSkillRate', 'forgetSkillRate'])
+      if (v[k] !== undefined && !pct(v[k])) errors.push(k + ': số từ 0 đến 100.');
+    if (v.maxSkills !== undefined && !(Number.isInteger(v.maxSkills) && v.maxSkills >= 3 && v.maxSkills <= 8))
+      errors.push('maxSkills: số nguyên từ 3 đến 8.');
   },
   economy(v, errors, ctx) {
     if (!isObj(v.salePriceOverrides)) errors.push('salePriceOverrides: phải là bảng { mã vật phẩm: giá }.');
