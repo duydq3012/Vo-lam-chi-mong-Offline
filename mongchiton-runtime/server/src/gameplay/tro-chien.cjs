@@ -49,6 +49,7 @@ const NT_STEPS = [[NT.THU_LOC, 'Thu Lộc'], [NT.PHO_BAN, 'Phó bản'], [NT.VAN
 const STEP = { WAIT: 0, RUN: 1, DONE: 2, SKIP: 3, OFF: 4 };
 
 const MAX_SELECT = 5;
+const OUTGROWN = 10;             // LOCAL: a saved spot this many levels below the role is no longer offered
 const SWITCH_SECONDS = 30;       // LOCAL: no monster in reach for this long moves on to the next spot
 const ARRIVE_RANGE = 4;          // tiles from the spot that count as "there"
 const WALK_MS = 30000;           // LOCAL: a walk that has not arrived by then fights where it stands
@@ -138,11 +139,22 @@ module.exports = function troChien({ send, save, notice, auto, transfer, dead = 
     h = Math.imul(h ^ maps.length, 16777619) | 0;
     return { maps, list, hash: h || 1 };
   }
+  // A saved pick outlives the level it was made at, and the client's self-play starts from the saved
+  // picks before the suggestion. Picks whose monster fell more than OUTGROWN levels below the role are
+  // left out of what the panel offers; an explicit TrainStart with points is still honoured as sent.
+  function current(r, picks) {
+    catalog ||= buildCatalog();
+    const level = r.level || 1;
+    return picks.filter((p) => {
+      const k = catalog.list.find((k) => k.sceneID === p.sceneID && k.monsterID === p.monsterID);
+      return !k || k.level >= level - OUTGROWN;
+    });
+  }
   function train(ws, hash = 0) {
-    const r = ws.role, t = state(r), l = trainLists(r);
+    const r = ws.role, t = state(r), l = trainLists(r), selected = current(r, t.train.selected);
     send(ws, S.Train, (w) => {
-      w.u8(1).i32(0).u8(MAX_SELECT).i16(SWITCH_SECONDS).u8(t.train.selected.length);
-      for (const p of t.train.selected) w.i32(p.sceneID).i32(p.monsterID).i16(p.x).i16(p.y);
+      w.u8(1).i32(0).u8(MAX_SELECT).i16(SWITCH_SECONDS).u8(selected.length);
+      for (const p of selected) w.i32(p.sceneID).i32(p.monsterID).i16(p.x).i16(p.y);
       w.i32(l.hash);
       if (hash !== l.hash) {
         w.u8(1).u16(l.maps.length);
@@ -330,7 +342,8 @@ module.exports = function troChien({ send, save, notice, auto, transfer, dead = 
       }
       if (flag === NT.TRAIN) {
         const hint = suggest(ws.role);
-        const picked = state(ws.role).train.selected.length ? state(ws.role).train.selected
+        const saved = current(ws.role, state(ws.role).train.selected);
+        const picked = saved.length ? saved
           : hint ? [{ sceneID: hint.sceneId, monsterID: hint.monsterId, x: hint.x, y: hint.y }] : [];
         const list = picked.map(resolvePoint).filter((p) => p && open(p.sceneID, ws.role.level || 1));
         if (!list.length) { s.steps[flag] = STEP.SKIP; continue; }
@@ -472,7 +485,9 @@ module.exports = function troChien({ send, save, notice, auto, transfer, dead = 
       case C.TrainStart: {
         const x = reader(b), points = readPoints(x); x.done();
         if (points.length) t.train.selected = points.slice(0, MAX_SELECT);
-        if (startTrain(ws, t.train.selected)) {
+        const hint = points.length ? null : suggest(r);
+        const go = points.length ? t.train.selected : current(r, t.train.selected);
+        if (startTrain(ws, go.length || !hint ? go : [{ sceneID: hint.sceneId, monsterID: hint.monsterId, x: hint.x, y: hint.y }])) {
           // Say why the character is being taken to a training map, so the trip is not a surprise.
           const wait = levelWait(r), p = ws.tc.points[0], map = sceneMeta.get(p.sceneID)?.name || p.sceneID;
           if (wait) notice(ws, `Nhiệm vụ "${wait.name}" cần cấp ${wait.level} mới ${wait.handin ? 'trả' : 'nhận'} được: đi Train ở ${map}.`);

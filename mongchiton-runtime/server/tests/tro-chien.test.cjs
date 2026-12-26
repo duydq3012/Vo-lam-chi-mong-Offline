@@ -100,6 +100,29 @@ test('Train panel lists open maps and spots, then reuses the cached lists for th
   } finally { game.effects.close(); }
 });
 
+test('a saved spot far below the role is no longer offered; the suggested spot takes over', () => {
+  const { ws, game, send, last } = setup();
+  try {
+    send(50617, new Writer().i32(0).bytes());
+    const spots = parse('oe', last(50618)).spots;
+    const low = spots.reduce((a, k) => (k.level < a.level ? k : a));
+    ws.role.troChien.train.selected = [{ sceneID: low.sceneID, monsterID: low.monsterID, x: 0, y: 0 }];
+    ws.role.level = low.level + 10;
+    send(50617, new Writer().i32(0).bytes());
+    assert.equal(parse('oe', last(50618)).selected.length, 1, 'still in reach of the role');
+    ws.role.level = low.level + 11;
+    send(50617, new Writer().i32(0).bytes());
+    assert.equal(parse('oe', last(50618)).selected.length, 0, 'outgrown: self-play falls back to the suggestion');
+    assert.equal(ws.role.troChien.train.selected.length, 1, 'the saved pick itself is kept');
+    // Started with no points, the mode goes to the suggestion rather than the outgrown pick.
+    send(50619, new Writer().u8(0).bytes());
+    assert.notEqual(ws.tc.points[0].monsterID, low.monsterID);
+    // An explicit pick is honoured as sent.
+    send(50619, new Writer().u8(1).i32(low.sceneID).i32(low.monsterID).i16(0).i16(0).bytes());
+    assert.equal(ws.tc.points[0].monsterID, low.monsterID);
+  } finally { game.effects.close(); }
+});
+
 test('Train quái walks to the spot, fights there, keeps going past afkTime and stops with a report', () => {
   const { ws, game, send, last, packets } = setup();
   try {
