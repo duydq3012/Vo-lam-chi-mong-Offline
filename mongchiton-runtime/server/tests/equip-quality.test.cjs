@@ -149,6 +149,19 @@ test('trade, stall and mail move a piece with its colour and lines', () => {
   assert.deepEqual([got.quality, got.opts], [3, state.opts]);
 });
 
+test('a system mail grant of a catalog purple piece arrives bound with its preset stars and lines', () => {
+  const h = setup(), b = h.player(2), d = defs.get(FIXED_PURPLE);
+  const mail = createMail({ send: (ws, id, fn) => { const out = new Writer(); fn(out); h.packets.push({ ws, id, b: out.bytes() }); },
+    clients: new Set([b]), roles: () => [b.role], save: () => {}, inventory: h.inventory });
+  const id = mail.deliver(b.role, { title: 'Quà tân thủ', items: [{ id: FIXED_PURPLE, count: 1, bind: true }] });
+  const body = new Writer(); body.i32(id);
+  mail.handle(b, 2402, body.bytes());
+  const got = b.role.inventory.slots.find(it => it.id === FIXED_PURPLE);
+  assert.equal(got.bind, true);
+  assert.deepEqual(got.opts, d.presetOpts);
+  assert.deepEqual(got.stars, d.presetStars);
+});
+
 test('an admin edit of the weights and line counts applies to the next roll', () => {
   const v = settings.defaults('equip-quality');
   v.normal = { white: 0, blue: 0, green: 0, purple: 1 };

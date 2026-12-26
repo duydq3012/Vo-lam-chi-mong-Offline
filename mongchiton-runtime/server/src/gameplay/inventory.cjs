@@ -654,8 +654,10 @@ module.exports = function inventory({ send, save, stats, mana, self, sheet, useB
     found.forEach((it,i)=>{it.count-=picks[i].count;});inv.slots=inv.slots.filter(it=>it.count>0);return out;}
   function receive(r,items){init(r);const inv=r.inventory,before=inv.slots.map(it=>({...it}));
     for(const it of items){const d=defById.get(it.id);let ok=!!d&&Number.isSafeInteger(it.count)&&it.count>0;
-      if(ok&&Object.keys(it).some(k=>!['slot','id','count'].includes(k))){let s=100;while(s<100+inv.pages*30&&inv.slots.some(v=>v.slot===s))s++;ok=s<100+inv.pages*30;if(ok){const {slot,...rest}=it;inv.slots.push({...rest,slot:s});}}
-      else if(ok)ok=add(r,d,it.count);
+      // A bare grant ({id,count} plus at most a bind flag, e.g. a system mail) is minted like a purchase,
+      // so a catalog piece gets its preset stars/lines; anything else is an existing instance, kept as is.
+      if(ok&&Object.keys(it).some(k=>!['slot','id','count','bind'].includes(k))){let s=100;while(s<100+inv.pages*30&&inv.slots.some(v=>v.slot===s))s++;ok=s<100+inv.pages*30;if(ok){const {slot,...rest}=it;inv.slots.push({...rest,slot:s});}}
+      else if(ok)ok=add(r,d,it.count,!!it.bind);
       if(!ok){inv.slots=before;return false;}}
     return true;}
   // C 260 (use an item from the bag): the event log records what was actually consumed, so a refused
