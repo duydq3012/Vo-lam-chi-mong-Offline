@@ -13,6 +13,9 @@ function init(r) {
 function variant(id,quality){const t=Math.floor(id/10)%10;if(t<1||t>4)return id;const v=id+((quality||0)+1-t)*10;return models[v]?v:id;}
 function model(m) { const [,,speed]=models[m.horseId],[name,avatar]=models[variant(m.horseId,m.quality)];return {name,avatar,speed:150+speed}; }
 function ridden(r) {const s=init(r);return s.list.find(m=>m.id===s.rideId);}
+// Mount skills with a working effect on this server: the only ones a mount can learn or be given, and the
+// list the savvy panel's "Kỹ năng chưa lãnh ngộ" row shows (client-patches.cjs).
+const LEARNABLE=Object.freeze([54001,54002,54003,54004,54005,54006,54007,54008,54009,55001,55002,55003,55004,55005,55006,55007]);
 module.exports=function({send,save,onChange,canRide=()=>true,speed,world,inventory,combat,wildDefinitions=[],now=Date.now,random=Math.random}) {
   // Success chance (%) of raising a mount's quality one step (mount-rules.json qualityRates, LOCAL):
   // the step's base rate, plus each Đá May Mắn added and each earlier failure at this step.
@@ -86,7 +89,7 @@ module.exports=function({send,save,onChange,canRide=()=>true,speed,world,invento
   }
   const learnText=({learned,forgot})=>'Thú cưỡi lĩnh ngộ kỹ năng mới: '+(skillDefs.get(learned)?.name||learned)+(forgot?', quên '+(skillDefs.get(forgot)?.name||forgot):'')+'.';
   const skillDefs=new Map(require('../../data/mount-skills.json').map(d=>[d.id,d]));
-  const supportedSkills=new Set([54001,54002,54003,54004,54005,54006,54007,54008,54009,55001,55002,55003,55004,55005,55006,55007]);
+  const supportedSkills=new Set(LEARNABLE);
   function dan(ws,m,kind){const d=model(m);send(ws,1772,w=>{w.u8(kind).i32(m.id).i32(m.horseId).str(d.name).i32(m.icon||d.avatar).u8(init(ws.role).rideId===m.id?1:init(ws.role).fightId===m.id?2:0).u8(m.quality).u16(m.grade).i32(m.dream).i32(m.dreamSavvy||0).i32(m.dreamSkill||0).i32(m.dreamPot||0).i32(m.dreamPills||0).u8(0);
     if(kind===1){w.u8(m.skills.length);for(const id of m.skills)w.i32(id);}
     else if(kind===2){for(let i=0;i<4;i++)w.i32(m.pots[i]).i32(0).i32(m.potMax[i]).i32(m.extra[i]).i32(5);}
@@ -148,3 +151,4 @@ module.exports.init=init;module.exports.ridden=ridden;module.exports.model=model
 // Movement speed (index 8) belongs to riding: a mount out fighting is not ridden, so it adds no speed.
 function bonuses(r){const s=init(r),out=Array(9).fill(0),defs=require('./inventory.cjs').itemDefinitions;for(const m of s.list)if(m.id===s.rideId||m.id===s.fightId){const add=(i,v)=>{if(i!==8||m.id===s.rideId)out[i]+=v;};growth.values(m).forEach((v,i)=>add(i,v));for(const it of m.gear){const d=defs.find(d=>d.id===it.id);if(d)for(const [i,k]of [[0,'hp'],[1,'mp'],[2,'sp'],[3,'attack'],[4,'defence'],[5,'crit'],[6,'dodge'],[7,'attackSpeed'],[8,'moveSpeed']])add(i,d[k]||0);for(const o of it.opts||[]){const i=require('./equip-quality.cjs').MOUNT_STAT[o.type];if(i!==undefined)add(i,o.val||0);}}}return out;}
 module.exports.bonuses=bonuses;
+module.exports.learnable=LEARNABLE;

@@ -82,7 +82,7 @@ const READABLE_SITES = [
 const readable = (file) => fsSync.readFileSync(path.join(__dirname, '../../client-readable', file), 'utf8');
 
 test('the quest-gate sites are served as mirrored; only the full kungfu names are patched', () => {
-  assert.deepEqual(PATCHES.map(p => p.id), ['kf-tab-dugu', 'kf-tab-gl18', 'gl18-title', 'power-gl18', 'power-dugu', 'selfplay-row-revive', 'selfplay-side-row', 'selfplay-side-kinds', 'selfplay-side-case', 'selfplay-side-pick', 'selfplay-side-done', 'selfplay-side-keep', 'selfplay-reach-step', 'selfplay-catch-step', 'selfplay-catch-act', 'trochien-train-fallback', 'trochien-quality-sell-labels', 'trochien-quality-report-labels', 'trochien-train-giveup', 'kf-tab-wrap']);
+  assert.deepEqual(PATCHES.map(p => p.id), ['kf-tab-dugu', 'kf-tab-gl18', 'gl18-title', 'power-gl18', 'power-dugu', 'selfplay-row-revive', 'selfplay-side-row', 'selfplay-side-kinds', 'selfplay-side-case', 'selfplay-side-pick', 'selfplay-side-done', 'selfplay-side-keep', 'selfplay-reach-step', 'selfplay-catch-step', 'selfplay-catch-act', 'trochien-train-fallback', 'trochien-quality-sell-labels', 'trochien-quality-report-labels', 'trochien-train-giveup', 'mount-savvy-unlearned-row', 'mount-savvy-unlearned-fill', 'kf-tab-wrap']);
   const patcher = createPatcher({ enabled: true, warn: (m) => assert.fail('no warning expected: ' + m) });
   // The quest-gate call sites survive the patching untouched.
   for (const [file, site] of READABLE_SITES) assert.equal(count(patcher.apply(file, readable(file), 'readable').text, site), 1, site);
@@ -213,4 +213,12 @@ test('a real server reports the features at login and serves the client with onl
     for (const c of kids) if (c.exitCode === null) { const e = once(c, 'exit'); c.kill(); await e; }
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+test('the mount savvy panel fills the "Kỹ năng chưa lãnh ngộ" row with the skills still learnable', () => {
+  const { createPatcher } = require('../src/client-patches.cjs'), fs = require('fs'), path = require('path');
+  const file = 'v/7c1bebf98598/src/main.js', text = fs.readFileSync(path.join(__dirname, '../../client-readable', file), 'utf8');
+  const out = createPatcher({ warn: () => {} }).apply(file, text).text;
+  assert.ok(out.includes('(al4.unlearned = afN(agG("div", "zq-skills"), 10, 192))'), 'the row container is created');
+  assert.ok(out.includes(JSON.stringify(require('../src/gameplay/mounts.cjs').learnable) + '.filter((ala) => !al2.skills.includes(ala))'), 'filled from the learnable list');
 });
