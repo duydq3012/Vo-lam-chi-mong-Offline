@@ -237,3 +237,24 @@ test('Info answers with the client Ot layout and the mentor Info op', () => {
   assert.equal(q.u8(), 1, 'one worn item');
   q.u16(); assert.equal(q.i32(), 2001);
 });
+
+test('a live bot asked to be sư phụ agrees at once, since the bot process never answers an ask', () => {
+  const prefix = require('../data/economy.json').botAccountPrefixes[0];
+  const bot = peer(1, 'Bot Sư Phụ', { account: prefix + '001' }), me = peer(2, 'Người Chơi');
+  const { api, packets } = harness([bot, me]);
+  api.handle(me, 878, body(w => w.u8(3).u8(0).i32(1)));
+  assert.equal(api.state(me.role).master, 1, 'bound without waiting for an answer');
+  assert.equal(packets.some(x => x.id === 879 && x.b[0] === 3 && x.p === bot), false, 'no Ask is sent to the bot');
+  const told = packets.filter(x => x.id === 112 && x.p === me).map(x => x.b.toString('utf8', 3));
+  assert.ok(told.some(t => t.includes('đã đồng ý')), 'the player is told');
+});
+
+test('an ask to a player says it was sent, and a refusal is reported back', () => {
+  const a = peer(1, 'Master'), b = peer(2, 'Disciple');
+  const { api, packets } = harness([a, b]);
+  api.handle(b, 878, body(w => w.u8(3).u8(0).i32(1)));
+  api.handle(a, 878, body(w => w.u8(4).u8(1).i32(2).u8(0)));
+  const told = packets.filter(x => x.id === 112 && x.p === b).map(x => x.b.toString('utf8', 3));
+  assert.ok(told.some(t => t.includes('Đã gửi lời mời')));
+  assert.ok(told.some(t => t.includes('từ chối')));
+});

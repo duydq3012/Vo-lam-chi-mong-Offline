@@ -5,6 +5,7 @@
 const data = require('../../../resolved-data/client-data/mentor.json');
 const appearance = require('./appearance.cjs');
 const progression = require('./progression.cjs');
+const { isBot } = require('../monitoring/bot-accounts.cjs');
 
 const IN = 878, OUT = 879;
 // Client ops: `v` in chunk-QKOR3L2W.js.
@@ -204,7 +205,12 @@ module.exports = function ({ send, clients, roles, save, stats = () => ({}),
       if (mutual(master, disciple)) return notice(ws, 'Hai người đã là sư đồ của nhau.'), true;
       if (st(master).disciples.length >= MAX_DISCIPLES) return notice(ws, 'Số đồ đệ đã đầy.'), true;
       if ((a.level || 1) < LEVEL_MIN) return notice(ws, T('#等级不到15级')), true;
-      if (st(a).auto) { bind(master, disciple); return true; }
+      // Auto-confirm, and the live bots: they stand in for players but do not speak the sư đồ protocol, so
+      // an ask to one would expire unanswered (LOCAL: a bot agrees, as a player with auto-confirm would).
+      if (st(a).auto || isBot(a)) {
+        if (bind(master, disciple)) notice(ws, `${a.name} đã đồng ý${mode ? ' làm đồ đệ của bạn' : ' nhận bạn làm đồ đệ'}.`);
+        return true;
+      }
       // Solo play (data/solo-rules.json offlineConsent, LOCAL): an offline character that may be answered for agrees.
       if (!peer && solo?.consent(ws, a)) {
         bind(master, disciple);
@@ -214,13 +220,18 @@ module.exports = function ({ send, clients, roles, save, stats = () => ({}),
       if (!peer) return notice(ws, 'Người chơi không trực tuyến.'), true;
       asks.set(`${a.id}:${r.id}`, { kind: mode ? 0 : 1, until: Date.now() + ASK_MS });
       send(peer, OUT, w => w.u8(S.Ask).u8(mode ? 0 : 1).i32(r.id).str(r.name));
+      notice(ws, `Đã gửi lời mời tới ${a.name}, chờ trả lời.`);
     }
     else if (op === C.Answer) {
       const kind = q.u8(), from = q.i32(), accept = q.u8(); q.end();
       const key = `${r.id}:${from}`, ask = asks.get(key);
       asks.delete(key);
       const a = role(from);
-      if (!accept || !ask || ask.kind !== kind || ask.until < Date.now() || !a) return true;
+      if (!accept || !ask || ask.kind !== kind || ask.until < Date.now() || !a) {
+        const p = a && ask && online(a.id);
+        if (p && !accept) notice(p, `${r.name} đã từ chối lời mời sư đồ.`);
+        return true;
+      }
       // kind 0 means `a` asked to take me as a disciple; kind 1 means `a` asked me to be master.
       bind(kind === 0 ? a : r, kind === 0 ? r : a);
     }
